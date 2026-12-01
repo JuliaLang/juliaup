@@ -2675,6 +2675,31 @@ pub fn update_version_db(
         }
     }
 
+    // Servers added with `juliaup server add` keep a cache each, refreshed
+    // against their own version pointer. One that cannot be reached keeps
+    // its cache and does not stop the update.
+    for server in &old_config_file.data.servers {
+        let url = match crate::utils::parse_server_url(&server.url) {
+            Ok(url) => url,
+            Err(_) => continue,
+        };
+        if let Err(err) = crate::servers::refresh_server_versiondb(
+            paths,
+            &url,
+            crate::servers::SERVER_DBVERSION_PATH,
+        ) {
+            print_juliaup_style(
+                "Warning",
+                &format!(
+                    "Could not update the version database from server {}: {}",
+                    server.name.as_deref().unwrap_or(url.as_str()),
+                    err
+                ),
+                JuliaupMessageType::Warning,
+            );
+        }
+    }
+
     let direct_download_etags = if update_direct_downloads {
         download_direct_download_etags(channel, &old_config_file.data)?
     } else {

@@ -3,6 +3,7 @@ use std::io::BufReader;
 use crate::config_file::load_config_db;
 use crate::jsonstructs_versionsdb::JuliaupVersionDB;
 use crate::operations::download_juliaup_version;
+use crate::servers::{configured_servers, effective_servers};
 use crate::utils::get_juliaserver_base_url;
 use crate::{get_bundled_dbversion, global_paths::GlobalPaths};
 use crate::{get_juliaup_target, get_own_version};
@@ -80,6 +81,14 @@ pub fn run_command_info(paths: &GlobalPaths) -> Result<()> {
     println!("Bundled version db: {}", bundled_dbversion);
     println!("Online version db: {}", online_dbversion);
     println!("Local version db: {:?}", local_dbversion);
+
+    let servers = effective_servers(&configured_servers(paths))?;
+    if servers.len() > 1 {
+        println!("Servers:");
+        for server in servers {
+            println!("  {} {}", server.display_name(), server.url);
+        }
+    }
 
     Ok(())
 }
