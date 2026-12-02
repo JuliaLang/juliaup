@@ -323,6 +323,7 @@ mod tests {
             lockfile: dir.join(".juliaup-lock"),
             versiondb: dir.join("versiondb-test.json"),
             nightliesdb: dir.join("nightlies-test.json"),
+            serversdir: dir.join("servers"),
             #[cfg(feature = "selfupdate")]
             juliaupselfhome: dir.to_path_buf(),
             #[cfg(feature = "selfupdate")]
