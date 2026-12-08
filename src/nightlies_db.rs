@@ -575,6 +575,7 @@ mod tests {
             lockfile: dir.join("config.lock"),
             versiondb: dir.join("versions.json"),
             nightliesdb: dir.join("nightly-cache.json"),
+            serversdir: dir.join("servers"),
             #[cfg(feature = "selfupdate")]
             juliaupselfhome: dir.to_path_buf(),
             #[cfg(feature = "selfupdate")]

@@ -14,6 +14,7 @@ use crate::get_juliaup_target;
 use crate::global_paths::GlobalPaths;
 use crate::jsonstructs_versionsdb::JuliaupVersionDB;
 use crate::nightlies_db::{cache_is_fresh, load_nightlies_db, NightliesDb};
+use crate::servers::{parse_server_url, refresh_server_versiondb};
 use crate::utils::get_bin_dir;
 use crate::utils::get_julianightlies_base_url;
 use crate::utils::get_juliaprs_base_url;
@@ -2672,6 +2673,21 @@ pub fn update_version_db(
     {
         if let Err(e) = update_nightlies_db(paths) {
             log::debug!("Failed to refresh the nightlies db: {:?}", e);
+        }
+    }
+
+    // Each added server keeps its own cache; one that cannot be reached keeps
+    // it and does not stop the update.
+    for server in &old_config_file.data.servers {
+        let Ok(url) = parse_server_url(&server.url) else {
+            continue;
+        };
+        if let Err(err) = refresh_server_versiondb(paths, &url) {
+            print_juliaup_style(
+                "Warning",
+                &format!("Could not update the version database of server {url}: {err}"),
+                JuliaupMessageType::Warning,
+            );
         }
     }
 

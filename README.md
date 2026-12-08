@@ -248,6 +248,33 @@ The catalog links to the builds on "https://julialangnightlies-s3.julialang.org"
 set `JULIAUP_NIGHTLY_SERVER` to download the builds on that server from a mirror instead.
 See [devdocs/nightly_database.md](devdocs/nightly_database.md) for details.
 
+### Additional servers (experimental)
+
+Besides the primary server, juliaup can resolve channels against further servers,
+such as one that publishes your organization's own Julia distributions:
+
+```
+juliaup server add https://julia.example.com
+juliaup add myproduct-1.0
+juliaup server list
+juliaup server remove https://julia.example.com
+```
+
+The primary server is consulted first, then added servers in the order they were
+added; a channel or version key is taken from the first server that defines it.
+An added server must serve the same files a primary does
+(`juliaup/RELEASECHANNELDBVERSION` and
+`juliaup/versiondb/versiondb-<version>-<triple>.json`) over HTTPS, unless it is
+on localhost. A version key names one installation, so a server that publishes
+its own builds should give them build metadata of their own, such as
+`1.12.7+myproduct.x64.linux.gnu`; a channel whose version key an earlier server
+defines with a different download is ignored. Each server's database is cached
+separately and refreshed with the primary's, so an unreachable server only makes
+its own channels stale. Channels installed from a server stay installed after
+it is removed. Nightly and PR channels always come from the primary server.
+This feature is experimental: the command and the requirements on servers may
+change.
+
 ## Development guides
 
 For juliaup developers, information on how to build juliaup locally, update julia versions, and release updates
