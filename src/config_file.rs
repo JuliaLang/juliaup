@@ -117,18 +117,12 @@ pub struct JuliaupOverride {
     pub channel: String,
 }
 
-/// A server added with `juliaup server add`, resolved against in addition to
-/// the primary one.
+/// A server added with `juliaup server add`, resolved against after the
+/// primary one.
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct JuliaupConfigServer {
     #[serde(rename = "Url")]
     pub url: String,
-    #[serde(rename = "Name", skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Resolve against this server before the primary, so its channels
-    /// shadow the primary's rather than the other way round.
-    #[serde(rename = "BeforePrimary", default, skip_serializing_if = "is_default")]
-    pub before_primary: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
@@ -269,8 +263,16 @@ pub fn get_read_lock(paths: &GlobalPaths) -> Result<FlockLock<File>> {
     Ok(file_lock)
 }
 
-/// Reads the configuration from disk without any locking.
-fn read_config_db(paths: &GlobalPaths) -> Result<JuliaupReadonlyConfigFile> {
+/// The servers added with `juliaup server add`, read without any locking. A
+/// missing or unreadable configuration means no added servers.
+pub fn load_config_servers(paths: &GlobalPaths) -> Vec<JuliaupConfigServer> {
+    read_juliaup_config(paths)
+        .map(|config| config.servers)
+        .unwrap_or_default()
+}
+
+/// Reads `juliaup.json` from disk without any locking.
+fn read_juliaup_config(paths: &GlobalPaths) -> Result<JuliaupConfig> {
     let v = match std::fs::OpenOptions::new()
         .read(true)
         .open(&paths.juliaupconfig)
@@ -303,6 +305,12 @@ fn read_config_db(paths: &GlobalPaths) -> Result<JuliaupReadonlyConfigFile> {
             }
         },
     };
+    Ok(v)
+}
+
+/// Reads the configuration from disk without any locking.
+fn read_config_db(paths: &GlobalPaths) -> Result<JuliaupReadonlyConfigFile> {
+    let v = read_juliaup_config(paths)?;
 
     #[cfg(feature = "selfupdate")]
     let selfconfig: JuliaupSelfConfig;

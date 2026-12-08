@@ -163,10 +163,8 @@ fn main() -> Result<()> {
         },
         Juliaup::ServerSubCmd(subcmd) => match subcmd {
             ServerSubCmd::List {} => run_command_server_list(&paths),
-            ServerSubCmd::Add { url, name, first } => {
-                run_command_server_add(&url, name, first, &paths)
-            }
-            ServerSubCmd::Remove { server } => run_command_server_remove(&server, &paths),
+            ServerSubCmd::Add { url } => run_command_server_add(&url, &paths),
+            ServerSubCmd::Remove { url } => run_command_server_remove(&url, &paths),
         },
         Juliaup::ListChannels {} => run_command_list_channels(&paths),
         Juliaup::PostUpdate {} => run_command_post_update(&paths),

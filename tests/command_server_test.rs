@@ -1,7 +1,7 @@
 //! `juliaup server add/list/remove` against a local server that publishes a
 //! channel of its own, end to end through `juliaup add` and the launcher.
-
-#![cfg(unix)]
+//! The tests that run the installed mock `julia`, a shell script, are Unix
+//! only.
 
 use flate2::write::GzEncoder;
 use flate2::Compression;
@@ -124,6 +124,7 @@ impl MockServer {
 
 /// The cache directory of the server at `base_url`, which `server add`
 /// creates under `<depot>/juliaup/servers/`.
+#[cfg(unix)]
 fn cache_dir(env: &TestEnv) -> std::path::PathBuf {
     let servers = env.depot_path().join("juliaup").join("servers");
     let mut dirs: Vec<_> = std::fs::read_dir(&servers)
@@ -143,13 +144,14 @@ impl Drop for MockServer {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn server_add_resolves_and_installs_a_foreign_channel() {
     let env = TestEnv::new();
     let server = MockServer::start("1.0.0", build_distribution_tarball());
 
     env.juliaup()
-        .args(["server", "add", &server.base_url, "--name", "mock"])
+        .args(["server", "add", &server.base_url])
         .assert()
         .success()
         .stderr(predicate::str::contains("Added"));
@@ -158,75 +160,34 @@ fn server_add_resolves_and_installs_a_foreign_channel() {
         .args(["server", "list"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("primary"))
-        .stdout(predicate::str::contains("mock"))
-        .stdout(predicate::str::contains("1.0.0"));
+        .stdout(predicate::str::contains("(primary)"))
+        .stdout(predicate::str::contains(&server.base_url));
 
     let config = std::fs::read_to_string(env.config_path()).unwrap();
     assert!(config.contains("\"Servers\""), "config: {config}");
-    assert!(config.contains(&server.base_url), "config: {config}");
 
-    // The channel is visible without any download having happened.
+    // The channel is visible without any download having happened, and the
+    // server's `release` does not replace the primary's.
     env.juliaup()
         .arg("list")
         .assert()
         .success()
-        .stdout(predicate::str::contains(CHANNEL));
+        .stdout(predicate::str::contains(CHANNEL))
+        .stdout(
+            predicate::str::is_match(r"(?m)^ *release +1\.0\.0\+mock")
+                .unwrap()
+                .not(),
+        );
 
-    // Adding the same server again is a no-op that succeeds; with options it
-    // applies them. The URL may be given with or without a trailing slash.
+    // Adding the same server again refreshes it. The URL may be given with or
+    // without a trailing slash.
     env.juliaup()
         .args(["server", "add", &format!("{}/", server.base_url)])
         .assert()
         .success()
-        .stderr(predicate::str::contains("Unchanged"))
-        .stderr(predicate::str::contains("already configured"));
+        .stderr(predicate::str::contains("Refreshed"));
     let config = std::fs::read_to_string(env.config_path()).unwrap();
     assert_eq!(config.matches("\"Url\"").count(), 1, "config: {config}");
-    assert!(config.contains("\"mock\""), "config: {config}");
-
-    env.juliaup()
-        .args([
-            "server",
-            "add",
-            &server.base_url,
-            "--name",
-            "mock",
-            "--first",
-        ])
-        .assert()
-        .success()
-        .stderr(predicate::str::contains("Updated"))
-        .stderr(predicate::str::contains("before the primary"));
-    env.juliaup()
-        .args(["server", "list"])
-        .assert()
-        .success()
-        .stdout(predicate::str::is_match("(?m)^ *1 +mock ").unwrap());
-    env.juliaup()
-        .args([
-            "server",
-            "add",
-            &server.base_url,
-            "--name",
-            "mock",
-            "--first",
-        ])
-        .assert()
-        .success()
-        .stderr(predicate::str::contains("Unchanged"));
-    env.juliaup()
-        .args(["server", "add", &server.base_url])
-        .assert()
-        .success()
-        .stderr(predicate::str::contains("after the primary"));
-
-    // A name is unique across servers.
-    env.juliaup()
-        .args(["server", "add", "http://127.0.0.1:9/", "--name", "mock"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("already configured"));
 
     // Installing resolves the channel through the added server; the absolute
     // UrlPath makes the download go there rather than to the primary.
@@ -246,7 +207,7 @@ fn server_add_resolves_and_installs_a_foreign_channel() {
         "server cache should be at {cache_dir:?}"
     );
     env.juliaup()
-        .args(["server", "remove", "mock"])
+        .args(["server", "remove", &server.base_url])
         .assert()
         .success()
         .stderr(predicate::str::contains("Removed"));
@@ -284,7 +245,7 @@ fn server_add_rejects_what_is_not_a_juliaup_server() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "does not serve a juliaup version database",
+            "does not serve a usable juliaup version database",
         ));
 
     // Plain HTTP off localhost is refused before any request is made.
@@ -298,7 +259,7 @@ fn server_add_rejects_what_is_not_a_juliaup_server() {
     assert!(!config.contains("\"Servers\""), "config: {config}");
 
     env.juliaup()
-        .args(["server", "remove", "nothing"])
+        .args(["server", "remove", "https://nothing.example/"])
         .assert()
         .failure()
         .stderr(predicate::str::contains("No server"));
@@ -311,36 +272,9 @@ fn server_list_without_servers_shows_only_the_primary() {
         .args(["server", "list"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("primary"))
-        .stdout(predicate::str::contains("julialang-s3.julialang.org"));
-}
-
-#[test]
-fn server_first_shadows_the_primary_channel() {
-    let env = TestEnv::new();
-    let server = MockServer::start("1.0.0", build_distribution_tarball());
-    let release_is_mock = predicate::str::is_match(r"(?m)^ *release +1\.0\.0\+mock").unwrap();
-
-    env.juliaup()
-        .args(["server", "add", &server.base_url])
-        .assert()
-        .success();
-    env.juliaup()
-        .arg("list")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(CHANNEL))
-        .stdout(release_is_mock.clone().not());
-
-    env.juliaup()
-        .args(["server", "add", &server.base_url, "--first"])
-        .assert()
-        .success();
-    env.juliaup()
-        .arg("list")
-        .assert()
-        .success()
-        .stdout(release_is_mock);
+        .stdout(predicate::str::contains(
+            "julialang-s3.julialang.org/ (primary)",
+        ));
 }
 
 #[test]
@@ -369,42 +303,9 @@ fn update_refreshes_an_added_servers_database() {
         .assert()
         .success()
         .stdout(predicate::str::contains("mock-2.0"));
-    env.juliaup()
-        .args(["server", "list"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("1.0.1"));
 }
 
-#[test]
-fn server_add_matches_urls_not_names() {
-    let env = TestEnv::new();
-    let a = MockServer::start("1.0.0", build_distribution_tarball());
-    let b = MockServer::start("1.0.0", build_distribution_tarball());
-
-    // A name that looks like another server's URL does not stand for it.
-    env.juliaup()
-        .args(["server", "add", &a.base_url, "--name", &b.base_url])
-        .assert()
-        .success();
-    env.juliaup()
-        .args(["server", "add", &b.base_url])
-        .assert()
-        .success()
-        .stderr(predicate::str::contains("Added"));
-    let config = std::fs::read_to_string(env.config_path()).unwrap();
-    assert_eq!(config.matches("\"Url\"").count(), 2, "config: {config}");
-
-    // Removing by that URL removes the server at it, not the one named so.
-    env.juliaup()
-        .args(["server", "remove", &b.base_url])
-        .assert()
-        .success();
-    let config = std::fs::read_to_string(env.config_path()).unwrap();
-    assert!(config.contains(&a.base_url), "config: {config}");
-    assert_eq!(config.matches("\"Url\"").count(), 1, "config: {config}");
-}
-
+#[cfg(unix)]
 #[test]
 fn launcher_auto_installs_a_channel_of_an_added_server() {
     let env = TestEnv::new();

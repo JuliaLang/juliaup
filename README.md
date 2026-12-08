@@ -248,36 +248,32 @@ The catalog links to the builds on "https://julialangnightlies-s3.julialang.org"
 set `JULIAUP_NIGHTLY_SERVER` to download the builds on that server from a mirror instead.
 See [devdocs/nightly_database.md](devdocs/nightly_database.md) for details.
 
-### Additional servers
+### Additional servers (experimental)
 
 Besides the primary server, juliaup can resolve channels against further servers,
 such as one that publishes your organization's own Julia distributions:
 
 ```
-juliaup server add https://julia.example.com --name example
+juliaup server add https://julia.example.com
 juliaup add myproduct-1.0
 juliaup server list
-juliaup server remove example
+juliaup server remove https://julia.example.com
 ```
 
-Servers are consulted in order: the primary first, then added servers in the order
-they were added, and the first server to define a channel or version wins. Pass
-`--first` to `juliaup server add` to consult a server before the primary one, so
-its channels shadow the primary's. Adding a server that is already configured
-succeeds: it refreshes the server's database and applies `--name` and `--first`,
-so the command can be repeated, for instance from a setup script. A bare host name
-is taken as an HTTPS URL; server addresses may not contain credentials, a query or
-a fragment. Each added server must serve the same files a primary does
+The primary server is consulted first, then added servers in the order they were
+added; a channel or version key is taken from the first server that defines it.
+An added server must serve the same files a primary does
 (`juliaup/RELEASECHANNELDBVERSION` and
-`juliaup/versiondb/versiondb-<version>-<triple>.json`), over HTTPS unless it is on
-localhost. Its database is cached separately and refreshed whenever the version
-database is updated, so an unreachable server only makes its own channels
-unavailable. A version key such as `1.12.7+custom.x64.linux.gnu` names one
-installation, so a server that publishes its own builds should give them build
-metadata of their own rather than reuse keys of the official server;
-`juliaup server add` warns about keys that two servers define with different
-downloads. Channels installed from a server stay installed after it is removed.
-Nightly and PR channels are always resolved against the primary server.
+`juliaup/versiondb/versiondb-<version>-<triple>.json`) over HTTPS, unless it is
+on localhost. A version key names one installation, so a server that publishes
+its own builds should give them build metadata of their own, such as
+`1.12.7+myproduct.x64.linux.gnu`; a channel whose version key an earlier server
+defines with a different download is ignored. Each server's database is cached
+separately and refreshed with the primary's, so an unreachable server only makes
+its own channels stale. Channels installed from a server stay installed after
+it is removed. Nightly and PR channels always come from the primary server.
+This feature is experimental: the command and the requirements on servers may
+change.
 
 ## Development guides
 
