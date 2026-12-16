@@ -866,7 +866,7 @@ fn main() -> Result<std::process::ExitCode> {
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::wait_for_child;
-    use nix::sys::pthread::{pthread_kill, pthread_self};
+    use nix::sys::pthread::{pthread_kill, pthread_self, Pthread};
     use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
     use nix::unistd::Pid;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -891,15 +891,16 @@ mod tests {
             .spawn()
             .unwrap();
 
-        // Signal the waiting thread until the wait returns
-        let waiter = pthread_self();
+        // Signal the waiting thread until the wait returns. The thread id
+        // crosses threads as usize: on musl, pthread_t is a pointer, not Send.
+        let waiter = pthread_self() as usize;
         let done = Arc::new(AtomicBool::new(false));
         let interrupter = {
             let done = done.clone();
             std::thread::spawn(move || {
                 while !done.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(50));
-                    pthread_kill(waiter, Signal::SIGUSR1).unwrap();
+                    pthread_kill(waiter as Pthread, Signal::SIGUSR1).unwrap();
                 }
             })
         };
