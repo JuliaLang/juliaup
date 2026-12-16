@@ -605,6 +605,16 @@ fn get_override_channel(
     }
 }
 
+fn launch_failure_message(julia_path: &Path, channel: &str) -> String {
+    format!(
+        "The Julia launcher could not start `{}` for the `{channel}` channel. \
+         The binary is missing or broken: reinstall the channel with \
+         `juliaup remove {channel}` and `juliaup add {channel}`, or, for a \
+         linked channel, link it again with `juliaup link`.",
+        julia_path.display()
+    )
+}
+
 fn run_app() -> Result<i32> {
     if std::io::stdout().is_terminal() {
         // Set console title
@@ -711,16 +721,13 @@ fn run_app() -> Result<i32> {
                 }
             }
 
-            // replace the current process
-            let _ = std::process::Command::new(&julia_path)
+            // replace the current process; `exec` returns only on failure
+            let exec_error = std::process::Command::new(&julia_path)
                 .args(&new_args)
                 .exec();
 
-            // this is only ever reached if launching Julia fails
-            panic!(
-                "Could not launch Julia. Verify that there is a valid Julia binary at \"{}\".",
-                julia_path.to_string_lossy()
-            )
+            Err(exec_error)
+                .with_context(|| launch_failure_message(&julia_path, &julia_channel_to_use))
         }
         Ok(ForkResult::Child) => {
             // double-fork to prevent zombies
@@ -787,10 +794,10 @@ fn run_app() -> Result<i32> {
 
         unsafe { AssignProcessToJobObject(job_handle, GetCurrentProcess()) }?;
 
-        let mut child_process = std::process::Command::new(julia_path)
+        let mut child_process = std::process::Command::new(&julia_path)
             .args(&new_args)
             .spawn()
-            .with_context(|| "The Julia launcher failed to start Julia.")?; // TODO Maybe include the command we actually tried to start?
+            .with_context(|| launch_failure_message(&julia_path, &julia_channel_to_use))?;
 
         // We ignore any error here, as that is what libuv also does, see the documentation
         // at https://github.com/libuv/libuv/blob/5ff1fc724f7f53d921599dbe18e6f96b298233f1/src/win/process.c#L1077
