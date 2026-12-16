@@ -17,8 +17,9 @@ use juliaup::version_selection::get_auto_channel;
 use juliaup::versions_file::load_versions_db;
 #[cfg(not(windows))]
 use nix::{
+    errno::Errno,
     sys::wait::{waitpid, WaitStatus},
-    unistd::{fork, ForkResult},
+    unistd::{fork, ForkResult, Pid},
 };
 use normpath::PathExt;
 #[cfg(not(windows))]
@@ -696,20 +697,7 @@ fn run_app() -> Result<i32> {
         // selfupdate to work julialauncher needs to remain single-threaded.
         // Ref: https://docs.rs/nix/latest/nix/unistd/fn.fork.html#safety
         Ok(ForkResult::Parent { child, .. }) => {
-            // wait for the daemon-spawning child to finish
-            match waitpid(child, None) {
-                Ok(WaitStatus::Exited(_, code)) => {
-                    if code != 0 {
-                        panic!("Could not fork (child process exited with code: {})", code)
-                    }
-                }
-                Ok(_) => {
-                    panic!("Could not fork (child process did not exit normally)");
-                }
-                Err(e) => {
-                    panic!("Could not fork (error waiting for child process, {})", e);
-                }
-            }
+            wait_for_child(child)?;
 
             // replace the current process
             let _ = std::process::Command::new(&julia_path)
@@ -822,6 +810,27 @@ fn run_app() -> Result<i32> {
     }
 }
 
+/// Waits for the daemon-spawning child to finish.
+#[cfg(not(windows))]
+fn wait_for_child(child: Pid) -> Result<()> {
+    loop {
+        match waitpid(child, None) {
+            Ok(WaitStatus::Exited(_, 0)) => return Ok(()),
+            Ok(WaitStatus::Exited(_, code)) => {
+                bail!("Could not fork (child process exited with code: {code})")
+            }
+            Ok(status) => {
+                bail!("Could not fork (child process did not exit normally: {status:?})")
+            }
+            // A signal, e.g. from a debugger, interrupted the wait
+            Err(Errno::EINTR) => continue,
+            Err(e) => {
+                return Err(e).with_context(|| "Could not fork (error waiting for child process)")
+            }
+        }
+    }
+}
+
 fn main() -> Result<std::process::ExitCode> {
     let client_status: std::prelude::v1::Result<i32, anyhow::Error>;
 
@@ -852,4 +861,53 @@ fn main() -> Result<std::process::ExitCode> {
 
     // TODO https://github.com/rust-lang/rust/issues/111688 is finalized, we should use that instead of calling exit
     std::process::exit(client_status?);
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::wait_for_child;
+    use nix::sys::pthread::{pthread_kill, pthread_self};
+    use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
+    use nix::unistd::Pid;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    extern "C" fn ignore_signal(_: nix::libc::c_int) {}
+
+    #[test]
+    fn wait_for_child_retries_on_eintr() {
+        // Without SA_RESTART, a handled signal makes a blocked waitpid fail with EINTR
+        let action = SigAction::new(
+            SigHandler::Handler(ignore_signal),
+            SaFlags::empty(),
+            SigSet::empty(),
+        );
+        unsafe { sigaction(Signal::SIGUSR1, &action) }.unwrap();
+
+        #[allow(clippy::zombie_processes)] // reaped by wait_for_child
+        let child = std::process::Command::new("sleep")
+            .arg("1")
+            .spawn()
+            .unwrap();
+
+        // Signal the waiting thread until the wait returns
+        let waiter = pthread_self();
+        let done = Arc::new(AtomicBool::new(false));
+        let interrupter = {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(50));
+                    pthread_kill(waiter, Signal::SIGUSR1).unwrap();
+                }
+            })
+        };
+
+        let result = wait_for_child(Pid::from_raw(child.id() as i32));
+        done.store(true, Ordering::SeqCst);
+        interrupter.join().unwrap();
+
+        result.unwrap();
+    }
 }
