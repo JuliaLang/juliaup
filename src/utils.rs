@@ -447,3 +447,32 @@ pub fn retry_rename(src: &Path, dest: &Path) -> Result<()> {
         )
     })
 }
+
+/// Creates a temporary file in `dir` that will replace `dest` by rename.
+///
+/// `NamedTempFile` creates files with mode 0600, which locks other users out
+/// of a shared install (#1438). The temporary file instead gets the mode of
+/// `dest`, or for a new `dest` the mode `File::create` would give: 0666 minus
+/// the umask.
+#[cfg(unix)]
+pub fn temp_file_replacing(dest: &Path, dir: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    use std::os::unix::fs::PermissionsExt;
+
+    match std::fs::metadata(dest) {
+        // fchmod ignores the umask, so the mode is copied exactly.
+        Ok(metadata) => {
+            let file = tempfile::NamedTempFile::new_in(dir)?;
+            file.as_file().set_permissions(metadata.permissions())?;
+            Ok(file)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o666))
+            .tempfile_in(dir),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(unix))]
+pub fn temp_file_replacing(_dest: &Path, dir: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    tempfile::NamedTempFile::new_in(dir)
+}

@@ -10,6 +10,7 @@ use std::mem;
 use tempfile::NamedTempFile;
 
 use crate::global_paths::GlobalPaths;
+use crate::utils::temp_file_replacing;
 
 fn is_default<T: Default + PartialEq>(t: &T) -> bool {
     t == &T::default()
@@ -385,12 +386,13 @@ fn persist_atomically(temp_file: NamedTempFile, dest: &std::path::Path) -> Resul
 fn create_initial_config_file(paths: &GlobalPaths) -> Result<File> {
     let new_config = JuliaupConfig::default();
 
-    let mut temp_file = NamedTempFile::new_in(&paths.juliauphome).with_context(|| {
-        format!(
-            "Failed to create temporary config file in directory `{}`.",
-            paths.juliauphome.display()
-        )
-    })?;
+    let mut temp_file = temp_file_replacing(&paths.juliaupconfig, &paths.juliauphome)
+        .with_context(|| {
+            format!(
+                "Failed to create temporary config file in directory `{}`.",
+                paths.juliauphome.display()
+            )
+        })?;
 
     serde_json::to_writer_pretty(&mut temp_file, &new_config).with_context(|| {
         format!(
@@ -579,12 +581,13 @@ pub fn save_config_db(
         )
     })?;
 
-    let mut temp_file = NamedTempFile::new_in(config_dir).with_context(|| {
-        format!(
-            "Failed to create temporary config file in directory `{}`.",
-            config_dir.display()
-        )
-    })?;
+    let mut temp_file =
+        temp_file_replacing(&paths.juliaupconfig, config_dir).with_context(|| {
+            format!(
+                "Failed to create temporary config file in directory `{}`.",
+                config_dir.display()
+            )
+        })?;
 
     // Write the configuration data to the temporary file
     serde_json::to_writer_pretty(&mut temp_file, &juliaup_config_file.data).with_context(|| {
@@ -665,12 +668,13 @@ pub fn save_config_db(
             )
         })?;
 
-        let mut temp_self_file = NamedTempFile::new_in(self_config_dir).with_context(|| {
-            format!(
-                "Failed to create temporary self config file in directory `{}`.",
-                self_config_dir.display()
-            )
-        })?;
+        let mut temp_self_file = temp_file_replacing(&paths.juliaupselfconfig, self_config_dir)
+            .with_context(|| {
+                format!(
+                    "Failed to create temporary self config file in directory `{}`.",
+                    self_config_dir.display()
+                )
+            })?;
 
         serde_json::to_writer_pretty(&mut temp_self_file, &juliaup_config_file.self_data)
             .with_context(|| {
@@ -803,5 +807,41 @@ mod tests {
         // read must succeed immediately and see the saved contents.
         let config = load_config_db_lockfree(&paths).unwrap();
         assert_eq!(config.data.default.as_deref(), Some("release"));
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    // Shared installs need other users to read the config (#1438).
+    #[cfg(unix)]
+    #[test]
+    fn initial_config_gets_default_file_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = test_paths(dir.path());
+        let probe = dir.path().join("probe");
+        File::create(&probe).unwrap();
+
+        let _config_file = load_mut_config_db(&paths).unwrap();
+        assert_eq!(mode_of(&paths.juliaupconfig), mode_of(&probe));
+    }
+
+    // 0o664 is not reachable from 0o666 under the usual umask 0o022, so this
+    // also checks that the mode is copied, not recomputed.
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_mode_of_existing_config() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = test_paths(dir.path());
+
+        let mut config_file = load_mut_config_db(&paths).unwrap();
+        std::fs::set_permissions(&paths.juliaupconfig, std::fs::Permissions::from_mode(0o664))
+            .unwrap();
+
+        save_config_db(&mut config_file, &paths).unwrap();
+        assert_eq!(mode_of(&paths.juliaupconfig), 0o664);
     }
 }
