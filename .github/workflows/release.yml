@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+env:
+  AWS_DEPLOY_ROLE_ARN: arn:aws:iam::873569884612:role/juliaup-deploy
+  AWS_S3_BUCKET: julialang2/juliaup
+  AWS_S3_SCRIPT_BUCKET: juliaup-install
+
 jobs:
 
   build-juliaup:
@@ -23,7 +28,6 @@ jobs:
           x86_64-pc-windows-gnu-portable,
           x86_64-apple-darwin,
           x86_64-apple-darwin-portable,
-          x86_64-unknown-linux-gnu,
           x86_64-unknown-linux-musl,
           x86_64-unknown-linux-musl-portable,
           x86_64-unknown-freebsd,
@@ -31,14 +35,14 @@ jobs:
           i686-pc-windows-msvc-windowsappinstaller,
           i686-pc-windows-gnu-msi,
           i686-pc-windows-gnu-portable,
-          i686-unknown-linux-gnu,
           i686-unknown-linux-musl,
           i686-unknown-linux-musl-portable,
-          aarch64-unknown-linux-gnu,
           aarch64-unknown-linux-musl,
           aarch64-unknown-linux-musl-portable,
           aarch64-apple-darwin,
-          aarch64-apple-darwin-portable
+          aarch64-apple-darwin-portable,
+          riscv64gc-unknown-linux-musl,
+          riscv64gc-unknown-linux-musl-portable
           ]
         include:
           - label: x86_64-pc-windows-msvc-windowsstore
@@ -105,14 +109,6 @@ jobs:
             features: dummy
             rustflags:
             toolchain: stable
-          - label: x86_64-unknown-linux-gnu
-            target: x86_64-unknown-linux-gnu
-            bins: --bin juliaup --bin julialauncher --bin juliainstaller
-            os: ubuntu
-            runner: ubuntu-latest
-            features: selfupdate,binjuliainstaller,binjulialauncher
-            rustflags:
-            toolchain: stable
           - label: x86_64-unknown-linux-musl
             target: x86_64-unknown-linux-musl
             bins: --bin juliaup --bin julialauncher --bin juliainstaller
@@ -153,14 +149,6 @@ jobs:
             features: windowsappinstaller,binjulialauncher
             rustflags:
             toolchain: stable
-          - label: i686-unknown-linux-gnu
-            target: i686-unknown-linux-gnu
-            bins: --bin juliaup --bin julialauncher --bin juliainstaller
-            os: ubuntu
-            runner: ubuntu-latest
-            features: selfupdate,binjuliainstaller,binjulialauncher
-            rustflags:
-            toolchain: stable
           - label: i686-unknown-linux-musl
             target: i686-unknown-linux-musl
             bins: --bin juliaup --bin julialauncher --bin juliainstaller
@@ -176,14 +164,6 @@ jobs:
             runner: ubuntu-latest
             features: dummy
             rustflags: -C target-feature=+crt-static
-            toolchain: stable
-          - label: aarch64-unknown-linux-gnu
-            target: aarch64-unknown-linux-gnu
-            bins: --bin juliaup --bin julialauncher --bin juliainstaller
-            os: ubuntu
-            runner: ubuntu-latest
-            features: selfupdate,binjuliainstaller,binjulialauncher
-            rustflags:
             toolchain: stable
           - label: aarch64-unknown-linux-musl
             target: aarch64-unknown-linux-musl
@@ -217,6 +197,22 @@ jobs:
             features: dummy
             rustflags:
             toolchain: stable
+          - label: riscv64gc-unknown-linux-musl
+            target: riscv64gc-unknown-linux-musl
+            bins: --bin juliaup --bin julialauncher --bin juliainstaller
+            os: ubuntu
+            runner: ubuntu-latest
+            features: selfupdate,binjuliainstaller,binjulialauncher
+            rustflags: -C target-feature=+crt-static
+            toolchain: stable
+          - label: riscv64gc-unknown-linux-musl-portable
+            target: riscv64gc-unknown-linux-musl
+            bins: --bin juliaup --bin julia
+            os: ubuntu
+            runner: ubuntu-latest
+            features: dummy
+            rustflags: -C target-feature=+crt-static
+            toolchain: stable
     steps:
     - uses: actions/checkout@v7
     - if: ${{ contains(matrix.target, '-musl') }}
@@ -231,59 +227,88 @@ jobs:
       shell: bash
       run: |
         ver=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
+        # stable-i686-gnu keeps the x86_64 host toolchain and cross-compiles to the
+        # i686 target: rustup >= 1.29.1 refuses to install i686 Windows host
+        # toolchains on 64-bit Windows without --force-non-host.
         case "${{ matrix.toolchain }}" in
           stable-gnu) echo "name=${ver}-x86_64-pc-windows-gnu" >> "$GITHUB_OUTPUT" ;;
-          stable-i686-gnu) echo "name=${ver}-i686-pc-windows-gnu" >> "$GITHUB_OUTPUT" ;;
           *) echo "name=${ver}" >> "$GITHUB_OUTPUT" ;;
         esac
-    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
       if: ${{ ! contains(matrix.target, 'freebsd') }}
       with:
+        # Version 2 of this action denies warnings by default. A new compiler or
+        # linker warning should not stop a release.
+        build-warnings: warn
         toolchain: ${{ steps.toolchain.outputs.name }}
         target: ${{matrix.target}}
+        # Without this, all matrix jobs on one OS share a single job-id-based
+        # cache key. The cross containers differ in glibc version (see
+        # Cross.toml), so a target/ dir saved by a new-glibc job breaks build
+        # scripts when restored into an old-glibc container.
+        cache-key: ${{matrix.label}}
     - name: Release build
       if: ${{ ! contains(matrix.target, 'freebsd') }}
-      uses: clechasseur/rs-cargo@b897b7d2f083c6274295825fdbd5a39b825c3f82 # v5.0.6
+      uses: clechasseur/rs-cargo@a12d4742fa9b832ccb29dc394a68ab577b0c9fb8 # v5.1.0
       with:
         command: build
         tool: ${{ matrix.os == 'ubuntu' && 'cross' || 'cargo' }}
         args: --release ${{matrix.bins}} --target ${{matrix.target}} --features ${{matrix.features}}
       env:
-        CARGO_TARGET_x86_64-unknown-linux-musl: ${{matrix.rustflags}}
-        CARGO_TARGET_i686-unknown-linux-musl: ${{matrix.rustflags}}
-        CARGO_TARGET_aarch64-unknown-linux-musl: ${{matrix.rustflags}}
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
         AWS_LC_SYS_CMAKE_BUILDER: "1"
+    - name: Build juliaupgui
+      # Linux GUIs come from the build-juliaupgui-linux job so they run on old
+      # glibc; FreeBSD's is built inside the VM below.
+      if: ${{ ! contains(matrix.target, 'freebsd') && matrix.os != 'ubuntu' }}
+      uses: clechasseur/rs-cargo@a12d4742fa9b832ccb29dc394a68ab577b0c9fb8 # v5.1.0
+      with:
+        command: build
+        tool: ${{ matrix.os == 'ubuntu' && 'cross' || 'cargo' }}
+        args: --release -p juliaupgui --target ${{matrix.target}}
     - name: Free Disk Space
       if: ${{ contains(matrix.target, 'freebsd') }}
-      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+      uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
       with:
         tool-cache: true
         # Removing "large packages" alone takes a couple of minutes, it could
         # be switched to true if more space is needed (it'd save ~5 GB or so)
         large-packages: false
-    - name: FreeBSD release build
+    - name: Start FreeBSD VM
       if: ${{ contains(matrix.target, 'freebsd') }}
-      uses: cross-platform-actions/action@5ea7e8e4677bd726033a10b094ba1c5762b15dee # v1.3.0
+      uses: cross-platform-actions/action@e0b9770014ba65d5e0815f15b74031c3a635f641 # v1.6.0
       with:
         operating_system: freebsd
-        version: '13.4'
+        version: '14.5'
         architecture: x86-64
         cpu_count: 4
         memory: '12G'
         shell: sh
-        run: |
-          df -h
-          RUST_VERSION=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
-          fetch https://sh.rustup.rs -o - | sh -s -- -y --default-toolchain "$RUST_VERSION" --profile minimal
-          . "${HOME}/.cargo/env"
-          # Clean up to maximize available disk space
-          rm -rf target
-          rm -rf ~/.cargo/registry/cache
-          rm -rf ~/.cargo/git/db
-          pkg clean -y
-          df -h
-          export CARGO_INCREMENTAL=0
-          cargo build --verbose --release ${{matrix.bins}} --target ${{matrix.target}} --features ${{matrix.features}}
+    - name: FreeBSD release build
+      if: ${{ contains(matrix.target, 'freebsd') }}
+      shell: cpa.sh {0}
+      run: |
+        df -h
+        RUST_VERSION=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
+        fetch https://sh.rustup.rs -o - | sh -s -- -y --default-toolchain "$RUST_VERSION" --profile minimal
+        . "${HOME}/.cargo/env"
+        # Clean up to maximize available disk space
+        rm -rf target
+        rm -rf ~/.cargo/registry/cache
+        rm -rf ~/.cargo/git/db
+        pkg clean -y
+        df -h
+        export CARGO_INCREMENTAL=0
+        cargo build --verbose --release ${{matrix.bins}} --target ${{matrix.target}} --features ${{matrix.features}}
+        # juliaupgui needs X11/xkb/OpenGL headers, which live in ports rather
+        # than the FreeBSD base system. Unlike the other targets, the GUI is
+        # built inside this VM instead of via cross, because the cross FreeBSD
+        # sysroot only carries base.
+        sudo pkg install -y pkgconf libX11 libxcb libxkbcommon mesa-libs
+        cargo build --verbose --release -p juliaupgui --target ${{matrix.target}}
     - uses: actions/upload-artifact@v7
       with:
         name: juliaup-${{matrix.label}}
@@ -291,9 +316,11 @@ jobs:
           target/${{matrix.target}}/release/juliaup
           target/${{matrix.target}}/release/julialauncher
           target/${{matrix.target}}/release/julia
+          target/${{matrix.target}}/release/juliaupgui
           target/${{matrix.target}}/release/juliaup.exe
           target/${{matrix.target}}/release/julialauncher.exe
           target/${{matrix.target}}/release/julia.exe
+          target/${{matrix.target}}/release/juliaupgui.exe
     - uses: actions/upload-artifact@v7
       if: ${{ contains(matrix.bins, 'juliainstaller') }}
       with:
@@ -301,6 +328,31 @@ jobs:
         path: |
           target/${{matrix.target}}/release/juliainstaller
           target/${{matrix.target}}/release/juliainstaller.exe
+
+  # Linux users get the static musl CLI, which cannot dlopen the X11/Wayland/
+  # OpenGL libraries the GUI needs, so the GUI is built against glibc 2.28 in
+  # a manylinux container and packaged into every Linux archive, musl included.
+  build-juliaupgui-linux:
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            image: quay.io/pypa/manylinux_2_28_x86_64@sha256:53390351aeb4688114b02c36a23b3e6ce1166ee9b7afc5df1a4f776354fc764c # 2026.09.05-1
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            image: quay.io/pypa/manylinux_2_28_aarch64@sha256:ad74e53b713f3b07d8c889c526dc0c6500da9827b45e38739570875fef52e28f # 2026.09.05-1
+    steps:
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/build-juliaupgui-linux
+      with:
+        target: ${{ matrix.target }}
+    - uses: actions/upload-artifact@v7
+      with:
+        name: juliaupgui-${{matrix.target}}
+        path: target/${{matrix.target}}/release/juliaupgui
 
   test-juliaup:
     runs-on: ${{ matrix.runner }}
@@ -377,80 +429,85 @@ jobs:
       shell: bash
       run: |
         ver=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
+        # stable-i686-gnu keeps the x86_64 host toolchain and cross-compiles to the
+        # i686 target: rustup >= 1.29.1 refuses to install i686 Windows host
+        # toolchains on 64-bit Windows without --force-non-host.
         case "${{ matrix.toolchain }}" in
           stable-gnu) echo "name=${ver}-x86_64-pc-windows-gnu" >> "$GITHUB_OUTPUT" ;;
-          stable-i686-gnu) echo "name=${ver}-i686-pc-windows-gnu" >> "$GITHUB_OUTPUT" ;;
           *) echo "name=${ver}" >> "$GITHUB_OUTPUT" ;;
         esac
-    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
       if: ${{ ! contains(matrix.target, 'freebsd') }}
       with:
+        build-warnings: warn
         toolchain: ${{ steps.toolchain.outputs.name }}
         target: ${{matrix.target}}
+        # Without this, all matrix jobs on one OS share a single job-id-based
+        # cache key. The cross containers differ in glibc version (see
+        # Cross.toml), so a target/ dir saved by a new-glibc job breaks build
+        # scripts when restored into an old-glibc container.
+        cache-key: ${{matrix.label}}
     - name: Test
       if: ${{ ! contains(matrix.target, 'freebsd') }}
-      uses: clechasseur/rs-cargo@b897b7d2f083c6274295825fdbd5a39b825c3f82 # v5.0.6
+      uses: clechasseur/rs-cargo@a12d4742fa9b832ccb29dc394a68ab577b0c9fb8 # v5.1.0
       with:
         command: test
         tool: ${{ matrix.os == 'ubuntu' && 'cross' || 'cargo' }}
         args: --target ${{matrix.target}} --features ${{matrix.features}}
       env:
-        CARGO_TARGET_x86_64-unknown-linux-musl: ${{matrix.rustflags}}
-        CARGO_TARGET_i686-unknown-linux-musl: ${{matrix.rustflags}}
-        CARGO_TARGET_aarch64-unknown-linux-musl: ${{matrix.rustflags}}
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
         AWS_LC_SYS_CMAKE_BUILDER: "1"
     - name: Free Disk Space
       if: ${{ contains(matrix.target, 'freebsd') }}
-      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+      uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
       with:
         tool-cache: true
         # Removing "large packages" alone takes a couple of minutes, it could
         # be switched to true if more space is needed (it'd save ~5 GB or so)
         large-packages: false
-    - name: Test FreeBSD
+    - name: Start FreeBSD VM
       if: ${{ contains(matrix.target, 'freebsd') }}
-      uses: cross-platform-actions/action@5ea7e8e4677bd726033a10b094ba1c5762b15dee # v1.3.0
+      uses: cross-platform-actions/action@e0b9770014ba65d5e0815f15b74031c3a635f641 # v1.6.0
       with:
         operating_system: freebsd
-        version: '13.4'
+        version: '14.5'
         architecture: x86-64
         cpu_count: 4
         memory: '12G'
         sync_files: runner-to-vm
         shell: sh
-        run: |
-          df -h
-          RUST_VERSION=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
-          fetch https://sh.rustup.rs -o - | sh -s -- -y --default-toolchain "$RUST_VERSION" --profile minimal
-          . "${HOME}/.cargo/env"
-          export RUST_BACKTRACE=full
-          # Clean up to maximize available disk space
-          rm -rf target
-          rm -rf ~/.cargo/registry/cache
-          rm -rf ~/.cargo/git/db
-          df -h
-          CARGO_INCREMENTAL=0 cargo test --target ${{matrix.target}} --features ${{matrix.features}}
+    - name: Test FreeBSD
+      if: ${{ contains(matrix.target, 'freebsd') }}
+      shell: cpa.sh {0} --sync-files runner-to-vm
+      run: |
+        df -h
+        RUST_VERSION=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
+        fetch https://sh.rustup.rs -o - | sh -s -- -y --default-toolchain "$RUST_VERSION" --profile minimal
+        . "${HOME}/.cargo/env"
+        export RUST_BACKTRACE=full
+        # Clean up to maximize available disk space
+        rm -rf target
+        rm -rf ~/.cargo/registry/cache
+        rm -rf ~/.cargo/git/db
+        df -h
+        CARGO_INCREMENTAL=0 cargo test --target ${{matrix.target}} --features ${{matrix.features}}
   package-unix:
-    needs: [build-juliaup,test-juliaup]
+    needs: [build-juliaup,build-juliaupgui-linux,test-juliaup]
     environment: package
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      id-token: write # OIDC token (JWT) to assume the AWS role for the S3 upload
     steps:
-    - name: Download Linux x64 juliaup artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: juliaup-x86_64-unknown-linux-gnu
-        path: target/x86_64-unknown-linux-gnu
     - name: Download Linux x64 musl juliaup artifact
       uses: actions/download-artifact@v8
       with:
         name: juliaup-x86_64-unknown-linux-musl
         path: target/x86_64-unknown-linux-musl
-    - name: Download Linux x86 juliaup artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: juliaup-i686-unknown-linux-gnu
-        path: target/i686-unknown-linux-gnu
     - name: Download Linux x86 musl juliaup artifact
       uses: actions/download-artifact@v8
       with:
@@ -466,51 +523,47 @@ jobs:
       with:
         name: juliaup-aarch64-apple-darwin
         path: target/aarch64-apple-darwin
-    - name: Download Linux aarch64 juliaup artifact
-      uses: actions/download-artifact@v8
-      with:
-        name: juliaup-aarch64-unknown-linux-gnu
-        path: target/aarch64-unknown-linux-gnu
     - name: Download Linux aarch64 musl juliaup artifact
       uses: actions/download-artifact@v8
       with:
         name: juliaup-aarch64-unknown-linux-musl
         path: target/aarch64-unknown-linux-musl
+    - name: Download Linux riscv64 musl juliaup artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: juliaup-riscv64gc-unknown-linux-musl
+        path: target/riscv64gc-unknown-linux-musl
     - name: Download FreeBSD x64 juliaup artifact
       uses: actions/download-artifact@v8
       with:
         name: juliaup-x86_64-unknown-freebsd
         path: target/x86_64-unknown-freebsd
+    # The musl archives carry a glibc build of the GUI; see build-juliaupgui-linux.
+    - name: Download Linux x64 juliaupgui artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: juliaupgui-x86_64-unknown-linux-gnu
+        path: target/x86_64-unknown-linux-musl
+    - name: Download Linux aarch64 juliaupgui artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: juliaupgui-aarch64-unknown-linux-gnu
+        path: target/aarch64-unknown-linux-musl
     - name: Download installer artifacts for x86_64-apple-darwin
       uses: actions/download-artifact@v8
       with:
         name: juliainstaller-x86_64-apple-darwin
         path: target/installer/x86_64-apple-darwin
-    - name: Download installer artifacts for x86_64-unknown-linux-gnu
-      uses: actions/download-artifact@v8
-      with:
-        name: juliainstaller-x86_64-unknown-linux-gnu
-        path: target/installer/x86_64-unknown-linux-gnu
     - name: Download installer artifacts for x86_64-unknown-linux-musl
       uses: actions/download-artifact@v8
       with:
         name: juliainstaller-x86_64-unknown-linux-musl
         path: target/installer/x86_64-unknown-linux-musl
-    - name: Download installer artifacts for i686-unknown-linux-gnu
-      uses: actions/download-artifact@v8
-      with:
-        name: juliainstaller-i686-unknown-linux-gnu
-        path: target/installer/i686-unknown-linux-gnu
     - name: Download installer artifacts for i686-unknown-linux-musl
       uses: actions/download-artifact@v8
       with:
         name: juliainstaller-i686-unknown-linux-musl
         path: target/installer/i686-unknown-linux-musl
-    - name: Download installer artifacts for aarch64-unknown-linux-gnu
-      uses: actions/download-artifact@v8
-      with:
-        name: juliainstaller-aarch64-unknown-linux-gnu
-        path: target/installer/aarch64-unknown-linux-gnu
     - name: Download installer artifacts for aarch64-unknown-linux-musl
       uses: actions/download-artifact@v8
       with:
@@ -521,6 +574,11 @@ jobs:
       with:
         name: juliainstaller-aarch64-apple-darwin
         path: target/installer/aarch64-apple-darwin
+    - name: Download installer artifacts for riscv64gc-unknown-linux-musl
+      uses: actions/download-artifact@v8
+      with:
+        name: juliainstaller-riscv64gc-unknown-linux-musl
+        path: target/installer/riscv64gc-unknown-linux-musl
     - name: Download installer artifacts for x86_64-unknown-freebsd
       uses: actions/download-artifact@v8
       with:
@@ -528,24 +586,25 @@ jobs:
         path: target/installer/x86_64-unknown-freebsd
     - name: Set permissions
       run: |
-        chmod a+rx target/x86_64-unknown-linux-gnu/juliaup
-        chmod a+rx target/x86_64-unknown-linux-gnu/julialauncher
         chmod a+rx target/x86_64-unknown-linux-musl/juliaup
         chmod a+rx target/x86_64-unknown-linux-musl/julialauncher
-        chmod a+rx target/i686-unknown-linux-gnu/juliaup
-        chmod a+rx target/i686-unknown-linux-gnu/julialauncher
+        chmod a+rx target/x86_64-unknown-linux-musl/juliaupgui
         chmod a+rx target/i686-unknown-linux-musl/juliaup
         chmod a+rx target/i686-unknown-linux-musl/julialauncher
         chmod a+rx target/x86_64-apple-darwin/juliaup
         chmod a+rx target/x86_64-apple-darwin/julialauncher
+        chmod a+rx target/x86_64-apple-darwin/juliaupgui
         chmod a+rx target/aarch64-apple-darwin/juliaup
         chmod a+rx target/aarch64-apple-darwin/julialauncher
-        chmod a+rx target/aarch64-unknown-linux-gnu/juliaup
-        chmod a+rx target/aarch64-unknown-linux-gnu/julialauncher
+        chmod a+rx target/aarch64-apple-darwin/juliaupgui
         chmod a+rx target/aarch64-unknown-linux-musl/juliaup
         chmod a+rx target/aarch64-unknown-linux-musl/julialauncher
+        chmod a+rx target/aarch64-unknown-linux-musl/juliaupgui
+        chmod a+rx target/riscv64gc-unknown-linux-musl/juliaup
+        chmod a+rx target/riscv64gc-unknown-linux-musl/julialauncher
         chmod a+rx target/x86_64-unknown-freebsd/juliaup
         chmod a+rx target/x86_64-unknown-freebsd/julialauncher
+        chmod a+rx -f target/x86_64-unknown-freebsd/juliaupgui || true
     - name: Export version
       run: |
         export VERSION=$(echo $GH_REF | sed 's:refs/tags/v::')
@@ -557,17 +616,17 @@ jobs:
         mkdir public
         mkdir public/bin
 
-        cd target/x86_64-unknown-linux-gnu
-        tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-x86_64-unknown-linux-gnu.tar.gz .
-
-        cd ../../target/x86_64-unknown-linux-musl
+        # The *-linux-gnu archives hold the static musl binaries. Old glibc installs
+        # self-update from them, and the musl binaries they get then follow the musl
+        # archives. We no longer build a glibc CLI: the cross :edge images link it
+        # against glibc 2.39, which broke it on older distributions.
+        cd target/x86_64-unknown-linux-musl
         tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-x86_64-unknown-linux-musl.tar.gz .
-
-        cd ../../target/i686-unknown-linux-gnu
-        tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-i686-unknown-linux-gnu.tar.gz .
+        tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-x86_64-unknown-linux-gnu.tar.gz .
 
         cd ../../target/i686-unknown-linux-musl
         tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-i686-unknown-linux-musl.tar.gz .
+        tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-i686-unknown-linux-gnu.tar.gz .
 
         cd ../../target/x86_64-apple-darwin
         tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-x86_64-apple-darwin.tar.gz .
@@ -575,11 +634,13 @@ jobs:
         cd ../../target/aarch64-apple-darwin
         tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-aarch64-apple-darwin.tar.gz .
 
-        cd ../../target/aarch64-unknown-linux-gnu
-        tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-aarch64-unknown-linux-gnu.tar.gz .
-
         cd ../../target/aarch64-unknown-linux-musl
         tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-aarch64-unknown-linux-musl.tar.gz .
+        tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-aarch64-unknown-linux-gnu.tar.gz .
+
+        cd ../../target/riscv64gc-unknown-linux-musl
+        tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-riscv64gc-unknown-linux-musl.tar.gz .
+        tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-riscv64gc-unknown-linux-gnu.tar.gz .
 
         cd ../../target/x86_64-unknown-freebsd
         tar -czvf ../../public/bin/juliaup-${{ env.VERSION }}-x86_64-unknown-freebsd.tar.gz .
@@ -588,23 +649,28 @@ jobs:
     - name: Rename and move juliainstaller
       run: |
         mv target/installer/x86_64-apple-darwin/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-x86_64-apple-darwin
-        mv target/installer/x86_64-unknown-linux-gnu/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-x86_64-unknown-linux-gnu
+        cp target/installer/x86_64-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-x86_64-unknown-linux-gnu
         mv target/installer/x86_64-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-x86_64-unknown-linux-musl
         mv target/installer/x86_64-unknown-freebsd/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-x86_64-unknown-freebsd
-        mv target/installer/i686-unknown-linux-gnu/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-i686-unknown-linux-gnu
+        cp target/installer/i686-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-i686-unknown-linux-gnu
         mv target/installer/i686-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-i686-unknown-linux-musl
-        mv target/installer/aarch64-unknown-linux-gnu/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-aarch64-unknown-linux-gnu
+        cp target/installer/aarch64-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-aarch64-unknown-linux-gnu
         mv target/installer/aarch64-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-aarch64-unknown-linux-musl
         mv target/installer/aarch64-apple-darwin/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-aarch64-apple-darwin
+        cp target/installer/riscv64gc-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-riscv64gc-unknown-linux-gnu
+        mv target/installer/riscv64gc-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-riscv64gc-unknown-linux-musl
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+        aws-region: us-east-1
+        # Uploads take under a minute but 900s is the shortest session STS allows
+        role-duration-seconds: 900
     - name: Upload to S3
       run: aws s3 sync public s3://$AWS_S3_BUCKET --acl public-read --cache-control public,max-age=2678400 --metadata-directive REPLACE
-      env:
-        AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
-        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
 
   package-unix-portable:
-    needs: [build-juliaup,test-juliaup]
+    needs: [build-juliaup,build-juliaupgui-linux,test-juliaup]
     environment: package
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
@@ -629,23 +695,44 @@ jobs:
       with:
         name: juliaup-aarch64-unknown-linux-musl-portable
         path: target/aarch64-unknown-linux-musl-portable
+    - name: Download riscv64gc-unknown-linux-musl-portable artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: juliaup-riscv64gc-unknown-linux-musl-portable
+        path: target/riscv64gc-unknown-linux-musl-portable
     - name: Download aarch64-apple-darwin-portable artifact
       uses: actions/download-artifact@v8
       with:
         name: juliaup-aarch64-apple-darwin-portable
         path: target/aarch64-apple-darwin-portable
+    - name: Download x86_64 Linux juliaupgui artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: juliaupgui-x86_64-unknown-linux-gnu
+        path: target/x86_64-unknown-linux-musl-portable
+    - name: Download aarch64 Linux juliaupgui artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: juliaupgui-aarch64-unknown-linux-gnu
+        path: target/aarch64-unknown-linux-musl-portable
     - name: Set permissions
       run: |
         chmod a+rx target/x86_64-apple-darwin-portable/juliaup
         chmod a+rx target/x86_64-apple-darwin-portable/julia
+        chmod a+rx target/x86_64-apple-darwin-portable/juliaupgui
         chmod a+rx target/x86_64-unknown-linux-musl-portable/juliaup
         chmod a+rx target/x86_64-unknown-linux-musl-portable/julia
+        chmod a+rx target/x86_64-unknown-linux-musl-portable/juliaupgui
         chmod a+rx target/i686-unknown-linux-musl-portable/juliaup
         chmod a+rx target/i686-unknown-linux-musl-portable/julia
         chmod a+rx target/aarch64-unknown-linux-musl-portable/juliaup
         chmod a+rx target/aarch64-unknown-linux-musl-portable/julia
+        chmod a+rx target/aarch64-unknown-linux-musl-portable/juliaupgui
+        chmod a+rx target/riscv64gc-unknown-linux-musl-portable/juliaup
+        chmod a+rx target/riscv64gc-unknown-linux-musl-portable/julia
         chmod a+rx target/aarch64-apple-darwin-portable/juliaup
         chmod a+rx target/aarch64-apple-darwin-portable/julia
+        chmod a+rx target/aarch64-apple-darwin-portable/juliaupgui
     - name: Export version
       run: |
         export VERSION=$(echo $GH_REF | sed 's:refs/tags/v::')
@@ -667,6 +754,9 @@ jobs:
 
         cd ../../target/aarch64-unknown-linux-musl-portable
         tar -czvf ../../public/juliaup-${{ env.VERSION }}-aarch64-unknown-linux-musl-portable.tar.gz .
+
+        cd ../../target/riscv64gc-unknown-linux-musl-portable
+        tar -czvf ../../public/juliaup-${{ env.VERSION }}-riscv64gc-unknown-linux-musl-portable.tar.gz .
 
         cd ../../target/aarch64-apple-darwin-portable
         tar -czvf ../../public/juliaup-${{ env.VERSION }}-aarch64-apple-darwin-portable.tar.gz .
@@ -704,7 +794,7 @@ jobs:
       env:
           GH_REF: ${{ github.ref }}
     - name: 'Azure CLI login with federated credential'
-      uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3.0.0
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
       with:
         client-id: ${{ secrets.AZUREKEYVAULTCLIENTID }}
         tenant-id: ${{ secrets.AZUREKEYVAULTTENANTID }}
@@ -755,7 +845,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: read
-      id-token: write
+      id-token: write # OIDC tokens (JWT) for Azure login (code signing) and the AWS role for the S3 upload
     steps:
     # - name: Force old Powershell version
     #   shell: cmd
@@ -766,7 +856,9 @@ jobs:
     #     7z x PowerShell-7.2.17-win-x64.zip -o"%extractPath%"
     #     pwsh --version
     - uses: actions/checkout@v7
-    - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+      with:
+        build-warnings: warn
     - name: Install cargo-msix
       run: cargo install cargo-msix
     - name: Install StoreBroker
@@ -813,7 +905,7 @@ jobs:
         name: juliaup-x86_64-pc-windows-msvc-windowsappinstaller
         path: target\winappinstaller\x86_64-pc-windows-msvc\release
     - name: 'Azure CLI login with federated credential'
-      uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3.0.0
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
       with:
         client-id: ${{ secrets.AZUREKEYVAULTCLIENTID }}
         tenant-id: ${{ secrets.AZUREKEYVAULTTENANTID }}
@@ -865,12 +957,16 @@ jobs:
       run: |
         md public/winappinstaller
         Move-Item target/msix/winappinstallermsix/* public/winappinstaller
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+        aws-region: us-east-1
+        # Uploads take under a minute but 900s is the shortest session STS allows
+        role-duration-seconds: 900
     - name: Upload to S3
       run: |
-        aws s3 sync public s3://${{ secrets.AWS_S3_BUCKET }}/ --acl public-read --cache-control public,max-age=2678400 --metadata-directive REPLACE --region us-east-1 --no-progress
-      env:
-        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws s3 sync public s3://${{ env.AWS_S3_BUCKET }}/ --acl public-read --cache-control public,max-age=2678400 --metadata-directive REPLACE --region us-east-1 --no-progress
     - uses: actions/upload-artifact@v7
       with:
         name: storepackage
@@ -887,7 +983,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: read
-      id-token: write
+      id-token: write # OIDC tokens (JWT) for Azure login (code signing) and the AWS role for the S3 upload
     steps:
     - uses: actions/checkout@v7
     - name: Install Wix
@@ -916,7 +1012,7 @@ jobs:
       env:
           GH_REF: ${{ github.ref }}
     - name: 'Azure CLI login with federated credential'
-      uses: azure/login@532459ea530d8321f2fb9bb10d1e0bcf23869a43 # v3.0.0
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
       with:
         client-id: ${{ secrets.AZUREKEYVAULTCLIENTID }}
         tenant-id: ${{ secrets.AZUREKEYVAULTTENANTID }}
@@ -966,12 +1062,16 @@ jobs:
       run: |
         md public/winmsi
         Move-Item target/msi/Julia*.msi public/winmsi
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+        aws-region: us-east-1
+        # Uploads take under a minute but 900s is the shortest session STS allows
+        role-duration-seconds: 900
     - name: Upload to S3
       run: |
-        aws s3 sync public s3://${{ secrets.AWS_S3_BUCKET }}/ --acl public-read --cache-control public,max-age=2678400 --metadata-directive REPLACE --region us-east-1 --no-progress
-      env:
-        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws s3 sync public s3://${{ env.AWS_S3_BUCKET }}/ --acl public-read --cache-control public,max-age=2678400 --metadata-directive REPLACE --region us-east-1 --no-progress
 
   create-github-release:
     needs: [test-juliaup]
@@ -1149,7 +1249,7 @@ jobs:
     - name: Update Homebrew formula
       id: bump
       continue-on-error: true
-      uses: dawidd6/action-homebrew-bump-formula@1446dca236b0440c6f02723a3f14f13be2c04ab0 # v7
+      uses: dawidd6/action-homebrew-bump-formula@b12d2bc99c46444125e606142f28200ec71a1214 # v10
       with:
         token: ${{secrets.TOKEN_FOR_HOMEBREW}}
         formula: juliaup
@@ -1232,6 +1332,9 @@ jobs:
     environment: dev-channel
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      id-token: write # OIDC token (JWT) to assume the AWS role for the S3 upload
     steps:
       - uses: actions/checkout@v7
       - name: Create output dirs
@@ -1257,24 +1360,26 @@ jobs:
           sed -i -e 's|THISISREPLACEDWITHCHANNELCONFIGINGITHUBWORKFLOW|--juliaup-channel dev|g' publicscript/dev/install.sh
         env:
           VERSION: ${{ env.VERSION }}
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          # Uploads take under a minute but 900s is the shortest session STS allows
+          role-duration-seconds: 900
       - name: Upload to S3
         run: aws s3 sync public s3://$AWS_S3_BUCKET --acl public-read --cache-control public,max-age=0 --metadata-directive REPLACE
-        env:
-          AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       - name: Upload install script to S3
-        run: aws s3 sync publicscript s3://$AWS_S3_BUCKET --cache-control public,max-age=0 --metadata-directive REPLACE
-        env:
-          AWS_S3_BUCKET: ${{ secrets.AWS_S3_SCRIPT_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: aws s3 sync publicscript s3://$AWS_S3_SCRIPT_BUCKET --cache-control public,max-age=0 --metadata-directive REPLACE
 
   deploy-releasepreview-channel-s3:
     needs: [create-github-release,package-unix,package-windows-msix,package-windows-msi]
     environment: release-preview-channel
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      id-token: write # OIDC token (JWT) to assume the AWS role for the S3 upload
     steps:
       - uses: actions/checkout@v7
       - name: Create output dirs
@@ -1296,24 +1401,26 @@ jobs:
           sed -i -e 's|THISISREPLACEDWITHCHANNELCONFIGINGITHUBWORKFLOW|--juliaup-channel releasepreview|g' publicscript/releasepreview/install.sh
         env:
           VERSION: ${{ env.VERSION }}
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          # Uploads take under a minute but 900s is the shortest session STS allows
+          role-duration-seconds: 900
       - name: Upload to S3
         run: aws s3 sync public s3://$AWS_S3_BUCKET --acl public-read --cache-control public,max-age=300 --metadata-directive REPLACE
-        env:
-          AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       - name: Upload install script to S3
-        run: aws s3 sync publicscript s3://$AWS_S3_BUCKET --cache-control public,max-age=300 --metadata-directive REPLACE
-        env:
-          AWS_S3_BUCKET: ${{ secrets.AWS_S3_SCRIPT_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: aws s3 sync publicscript s3://$AWS_S3_SCRIPT_BUCKET --cache-control public,max-age=300 --metadata-directive REPLACE
 
   deploy-release-channel-s3:
     needs: [create-github-release,package-unix,package-windows-msix,package-windows-msi]
     environment: release-channel
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      id-token: write # OIDC token (JWT) to assume the AWS role for the S3 upload
     steps:
       - uses: actions/checkout@v7
       - name: Create output dirs
@@ -1345,18 +1452,17 @@ jobs:
           mv publicscript/Julia-v${{ env.VERSION }}-x86.msi publicscript/Julia-x86.msi
         env:
           VERSION: ${{ env.VERSION }}
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          # Uploads take under a minute but 900s is the shortest session STS allows
+          role-duration-seconds: 900
       - name: Upload to S3
         run: aws s3 sync public s3://$AWS_S3_BUCKET --acl public-read --cache-control public,max-age=3600 --metadata-directive REPLACE
-        env:
-          AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       - name: Upload install script to S3
-        run: aws s3 sync publicscript s3://$AWS_S3_BUCKET --cache-control public,max-age=3600 --metadata-directive REPLACE
-        env:
-          AWS_S3_BUCKET: ${{ secrets.AWS_S3_SCRIPT_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: aws s3 sync publicscript s3://$AWS_S3_SCRIPT_BUCKET --cache-control public,max-age=3600 --metadata-directive REPLACE
 
   deploy-release-channel-github:
     needs: [create-github-release,package-unix,package-windows-msix,package-windows-msi]
@@ -1381,7 +1487,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          build-warnings: warn
       - name: Publish to creates.io
         run: cargo publish
         env:

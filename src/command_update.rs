@@ -1,3 +1,5 @@
+use crate::channel_name::is_pr_channel;
+use crate::channel_name::ChannelName;
 use crate::config_file::JuliaupConfig;
 use crate::config_file::{
     get_read_lock, load_config_db, load_mut_config_db, save_config_db, JuliaupConfigChannel,
@@ -8,11 +10,12 @@ use crate::jsonstructs_versionsdb::JuliaupVersionDB;
 use crate::operations::create_symlink;
 use crate::operations::{
     commit_version_install, download_version_to_temp, garbage_collect_versions, install_from_url,
-    is_pr_channel, update_version_db,
+    update_version_db,
 };
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
 use crate::versions_file::load_versions_db;
 use anyhow::{anyhow, bail, Context, Result};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -55,11 +58,18 @@ impl PreparedUpdate {
 /// Phase 1 (no lock held): decide whether `channel` needs updating based on a
 /// configuration snapshot and, if so, perform the network download. Returns
 /// `None` when the channel is already up to date or is not updatable.
+///
+/// `pending_downloads` tracks versions that an earlier channel in the same
+/// update run has already downloaded, so that several channels resolving to
+/// the same new version (e.g. `release` and `1.13`) only download it once.
+/// The corresponding commits happen in prepare order, so the first one
+/// installs the version and the later ones only move their channel pointer.
 fn prepare_channel_update(
     config_db: &JuliaupConfig,
     channel: &str,
     version_db: &JuliaupVersionDB,
     ignore_non_updatable_channel: bool,
+    pending_downloads: &mut HashSet<String>,
     paths: &GlobalPaths,
 ) -> Result<Option<PreparedUpdate>> {
     let current_version = config_db.installed_channels.get(channel).ok_or_else(|| anyhow!("Trying to get the installed version for a channel that does not exist in the config database."))?;
@@ -112,22 +122,26 @@ fn prepare_channel_update(
                         JuliaupMessageType::Progress,
                     );
 
-                    // Only download if the target version is not already installed.
+                    // Only download if the target version is not already installed
+                    // and has not already been downloaded for another channel in
+                    // this update run.
                     let downloaded = if config_db
                         .installed_versions
                         .contains_key(&should_version.version)
+                        || pending_downloads.contains(&should_version.version)
                     {
                         None
                     } else {
-                        Some(
+                        let downloaded =
                             download_version_to_temp(&should_version.version, version_db, paths)
                                 .with_context(|| {
                                     format!(
                                         "Failed to download '{}' while updating channel '{}'.",
                                         should_version.version, channel
                                     )
-                                })?,
-                        )
+                                })?;
+                        pending_downloads.insert(should_version.version.clone());
+                        Some(downloaded)
                     };
 
                     Ok(Some(PreparedUpdate::System {
@@ -138,14 +152,23 @@ fn prepare_channel_update(
                 } else {
                     Ok(None)
                 }
-            } else if ignore_non_updatable_channel {
-                eprintln!("Skipping update for '{}' channel, it no longer exists in the version database.", channel);
-                Ok(None)
             } else {
-                bail!(
-                    "Failed to update '{}' because it no longer exists in the version database.",
-                    channel
-                );
+                // A release variant (`1.14+opt`) follows its channel (`1.14`), and
+                // is missing while that version has no such build (yet).
+                let reason = match ChannelName::parse(channel) {
+                    Ok(name) if !name.variants.is_empty() => format!(
+                        "the version '{}' points to has no `{}` build",
+                        name.base,
+                        name.variant_suffix()
+                    ),
+                    _ => "it no longer exists in the version database".to_string(),
+                };
+                if ignore_non_updatable_channel {
+                    eprintln!("Skipping update for '{}' channel, {}.", channel, reason);
+                    Ok(None)
+                } else {
+                    bail!("Failed to update '{}' because {}.", channel, reason);
+                }
             }
         }
         JuliaupConfigChannel::LinkedChannel { .. } => {
@@ -205,6 +228,15 @@ fn commit_channel_update(
                         )
                     },
                 )?;
+            } else if !config_db.installed_versions.contains_key(&new_version) {
+                // The download for this version was owned by another channel in
+                // this run (or was expected to be installed already) and did not
+                // make it into the configuration.
+                bail!(
+                    "Failed to update '{}' because version '{}' is not installed.",
+                    channel,
+                    new_version
+                );
             }
 
             config_db.installed_channels.insert(
@@ -231,7 +263,7 @@ fn commit_channel_update(
 }
 
 pub fn run_command_update(channel: &Option<String>, paths: &GlobalPaths) -> Result<()> {
-    update_version_db(channel, paths).with_context(|| "Failed to update versions db.")?;
+    update_version_db(channel, true, paths).with_context(|| "Failed to update versions db.")?;
 
     let version_db =
         load_versions_db(paths).with_context(|| "`update` command failed to load versions db.")?;
@@ -278,8 +310,16 @@ pub fn run_command_update(channel: &Option<String>, paths: &GlobalPaths) -> Resu
     };
 
     let mut prepared_updates = Vec::new();
+    let mut pending_downloads = HashSet::new();
     for name in channels_to_update {
-        match prepare_channel_update(&config_snapshot, &name, &version_db, update_all, paths) {
+        match prepare_channel_update(
+            &config_snapshot,
+            &name,
+            &version_db,
+            update_all,
+            &mut pending_downloads,
+            paths,
+        ) {
             Ok(Some(prepared)) => prepared_updates.push(prepared),
             Ok(None) => {}
             Err(e) => {

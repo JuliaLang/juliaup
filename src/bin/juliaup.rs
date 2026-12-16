@@ -23,7 +23,7 @@ use juliaup::command_status::run_command_status;
 use juliaup::command_update::run_command_update;
 use juliaup::command_update_version_db::run_command_update_version_db;
 use juliaup::global_paths::get_paths;
-use juliaup::{command_add::run_command_add, command_override::run_command_override_set};
+use juliaup::{command_add::run_command_add_channels, command_override::run_command_override_set};
 #[cfg(feature = "selfupdate")]
 use juliaup::{
     command_config_backgroundselfupdate::run_command_config_backgroundselfupdate,
@@ -96,8 +96,8 @@ fn main() -> Result<()> {
 
     match args {
         Juliaup::Default { channel } => run_command_default(&channel, &paths),
-        Juliaup::Add { channel } => run_command_add(&channel, &paths),
-        Juliaup::Remove { channel } => run_command_remove(&channel, &paths),
+        Juliaup::Add { channels } => run_command_add_channels(&channels, &paths),
+        Juliaup::Remove { channels } => run_command_remove(&channels, &paths),
         Juliaup::Status {} => run_command_status(&paths),
         Juliaup::Update { channel } => run_command_update(&channel, &paths),
         Juliaup::Gc { prune_linked } => run_command_gc(prune_linked, &paths),
@@ -162,6 +162,31 @@ fn main() -> Result<()> {
         Juliaup::PostUpdate {} => run_command_post_update(&paths),
         Juliaup::Completions { shell } => {
             generate_completion_for_command::<Juliaup>(shell, "juliaup")
+        }
+        Juliaup::Gui {} => {
+            let bin_name = format!("juliaupgui{}", std::env::consts::EXE_SUFFIX);
+            let exe = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join(&bin_name)))
+                .unwrap_or_else(|| std::path::PathBuf::from(&bin_name));
+            if !exe.exists() {
+                anyhow::bail!(
+                    "GUI binary not found at '{}'. The juliaupgui component may not be installed.",
+                    exe.display()
+                );
+            }
+            let status = std::process::Command::new(&exe)
+                .status()
+                .with_context(|| format!("Failed to launch GUI at '{}'", exe.display()))?;
+            // Surface a crash or non-zero exit instead of reporting success.
+            // On Unix `status` renders signal deaths as e.g. `signal: 4 (SIGILL)`.
+            if !status.success() {
+                anyhow::bail!(
+                    "The GUI at '{}' exited abnormally ({status}).",
+                    exe.display()
+                );
+            }
+            Ok(())
         }
     }
 }

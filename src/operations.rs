@@ -1,3 +1,4 @@
+use crate::channel_name::{ChannelBase, ChannelName};
 use crate::cli::Juliaup;
 use crate::command_completions::write_completion_files;
 use crate::config_file::get_read_lock;
@@ -12,7 +13,7 @@ use crate::get_bundled_julia_version;
 use crate::get_juliaup_target;
 use crate::global_paths::GlobalPaths;
 use crate::jsonstructs_versionsdb::JuliaupVersionDB;
-use crate::utils::check_server_supports_nightlies;
+use crate::nightlies_db::{cache_is_fresh, load_nightlies_db, NightliesDb};
 use crate::utils::get_bin_dir;
 use crate::utils::get_julianightlies_base_url;
 use crate::utils::get_juliaprs_base_url;
@@ -20,6 +21,7 @@ use crate::utils::get_juliaserver_base_url;
 use crate::utils::is_valid_julia_path;
 use crate::utils::retry_rename;
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
+use crate::versions_file::load_versions_db;
 use anyhow::{anyhow, bail, Context, Error, Result};
 use bstr::ByteSlice;
 use bstr::ByteVec;
@@ -28,7 +30,6 @@ use console::style;
 use flate2::read::GzDecoder;
 use indicatif::{ProgressBar, ProgressStyle};
 use indoc::formatdoc;
-use regex::Regex;
 use semver::Version;
 #[cfg(not(windows))]
 use std::os::unix::fs::PermissionsExt;
@@ -49,11 +50,15 @@ const DOWNLOADING_PREFIX: &str = " Downloading";
 
 /// Creates an HTTP client with a proper User-Agent header.
 /// Some CDNs (like CloudFront) block requests without User-Agent.
+///
+/// HTTP/1.1 was faster than HTTP/2 in nightly download benchmarks, even
+/// when discarding the body instead of extracting it.
 #[cfg(not(windows))]
 fn http_client() -> Result<reqwest::blocking::Client> {
     let user_agent = format!("juliaup/{}", env!("CARGO_PKG_VERSION"));
     reqwest::blocking::Client::builder()
         .user_agent(user_agent)
+        .http1_only()
         .build()
         .with_context(|| "Failed to create HTTP client")
 }
@@ -94,6 +99,10 @@ where
     let temp_dir =
         tempfile::Builder::new().tempdir_in(dst.parent().unwrap_or_else(|| Path::new("..")))?;
     archive.unpack(temp_dir.path())?;
+    // Tar can stop before gzip and HTTP EOF. Validate both before installing.
+    let mut decoder = archive.into_inner();
+    std::io::copy(&mut decoder, &mut std::io::sink())?;
+    std::io::copy(&mut decoder.into_inner(), &mut std::io::sink())?;
     // Walk down `levels_to_skip` directory levels to reach the payload.
     let mut source = temp_dir.path().to_path_buf();
     for _ in 0..levels_to_skip {
@@ -178,7 +187,14 @@ where
         .stdin
         .take()
         .expect("Failed to get stdin for `tar` process");
-    std::io::copy(&mut src, &mut stdin)?;
+    let copy_result = std::io::copy(&mut src, &mut stdin);
+    // Close the pipe before waiting, and reap tar even if copying failed.
+    drop(stdin);
+    let status = tar.wait().context("Failed to wait for `tar` process")?;
+    copy_result?;
+    if !status.success() {
+        bail!("`tar` extraction failed with {}", status);
+    }
     Ok(())
 }
 
@@ -245,7 +261,7 @@ fn show_install_progress(message: &str) {
 }
 
 #[cfg(target_os = "macos")]
-pub fn download_extract_dmg(url: &str, target_path: &Path) -> Result<String> {
+fn download_extract_dmg(url: &str, target_path: &Path, require_etag: bool) -> Result<String> {
     use std::fs::File;
     use std::io::Write;
 
@@ -293,9 +309,8 @@ pub fn download_extract_dmg(url: &str, target_path: &Path) -> Result<String> {
     }
 
     log::debug!("Downloading DMG from url `{}`.", url);
-    let response = http_client()?
-        .get(url)
-        .send()
+    let client = http_client()?;
+    let response = crate::download::send(&client, url)
         .with_context(|| format!("Failed to download from url `{}`.", url))?;
 
     if !response.status().is_success() {
@@ -312,15 +327,17 @@ pub fn download_extract_dmg(url: &str, target_path: &Path) -> Result<String> {
     let etag = response
         .headers()
         .get("etag")
-        .ok_or_else(|| anyhow!("Failed to get etag from `{}`", url))?
-        .to_str()?
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
         .to_string();
+    validate_artifact_etag(&etag, url, require_etag)?;
 
     // Download to temporary DMG file
     let temp_dmg = Builder::new().prefix("julia-").suffix(".dmg").tempfile()?;
 
     let mut dmg_file = File::create(temp_dmg.path())?;
-    std::io::copy(&mut pb.wrap_read(response), &mut dmg_file)?;
+    let body = crate::download::resumable(&client, response);
+    std::io::copy(&mut pb.wrap_read(body), &mut dmg_file)?;
     dmg_file.flush()?;
     drop(dmg_file);
 
@@ -423,30 +440,67 @@ fn dmg_url_from_tarball(url: &url::Url) -> url::Url {
 }
 
 #[cfg(target_os = "macos")]
-fn try_download_dmg_with_fallback(url: &url::Url, target_path: &Path) -> Result<(String, bool)> {
+fn try_download_dmg_with_fallback(
+    url: &url::Url,
+    target_path: &Path,
+    require_etag: bool,
+) -> Result<(String, bool)> {
     let dmg_url = dmg_url_from_tarball(url);
 
-    if let Ok(etag) = download_extract_dmg(dmg_url.as_ref(), target_path) {
+    if let Ok(etag) = download_extract_dmg(dmg_url.as_ref(), target_path, require_etag) {
         strip_quarantine_attribute(target_path);
         return Ok((etag, true));
     }
 
-    let etag = download_extract_sans_parent(url.as_ref(), target_path, 1)?;
+    let etag = download_extract_archive(url.as_ref(), target_path, 1, require_etag)?;
     strip_quarantine_attribute(target_path);
     Ok((etag, false))
 }
 
-#[cfg(not(windows))]
+fn validate_artifact_etag(etag: &str, url: &str, required: bool) -> Result<()> {
+    if required && etag.is_empty() {
+        bail!("The download from `{}` has no etag header, which is required for nightly and PR updates.", url);
+    }
+    Ok(())
+}
+
+/// Regular releases and juliaup itself do not require artifact ETags.
 pub fn download_extract_sans_parent(
     url: &str,
     target_path: &Path,
     levels_to_skip: usize,
 ) -> Result<String> {
+    download_extract_archive(url, target_path, levels_to_skip, false)
+}
+
+#[cfg(not(windows))]
+fn download_extract_archive(
+    url: &str,
+    target_path: &Path,
+    levels_to_skip: usize,
+    require_etag: bool,
+) -> Result<String> {
     log::debug!("Downloading from url `{}`.", url);
-    let response = http_client()?
-        .get(url)
-        .send()
+    let client = http_client()?;
+    let response = crate::download::send(&client, url)
         .with_context(|| format!("Failed to download from url `{}`.", url))?;
+
+    // Error responses usually lack an ETag, so check this first to report the
+    // status rather than a missing ETag or a corrupt archive.
+    let status = response.status();
+    if !status.is_success() {
+        let hint = match status.as_u16() {
+            404 => "Resource not found",
+            503 => "Service temporarily unavailable, please try again later",
+            _ => "Unexpected server error",
+        };
+        bail!(
+            "Failed to download from `{}`: HTTP {} - {}",
+            url,
+            status,
+            hint
+        );
+    }
 
     let content_length = response.content_length();
 
@@ -466,7 +520,8 @@ pub fn download_extract_sans_parent(
         .map(|etag| etag.to_str().unwrap_or("").to_string())
         .unwrap_or_default();
 
-    let response_with_pb = pb.wrap_read(response);
+    validate_artifact_etag(&last_modified, url, require_etag)?;
+    let response_with_pb = pb.wrap_read(crate::download::resumable(&client, response));
 
     unpack_sans_parent(response_with_pb, target_path, levels_to_skip)
         .with_context(|| format!("Failed to extract downloaded file from url `{}`.", url))?;
@@ -495,10 +550,11 @@ impl std::io::Read for DataReaderWrap {
 }
 
 #[cfg(windows)]
-pub fn download_extract_sans_parent(
+fn download_extract_archive(
     url: &str,
     target_path: &Path,
     levels_to_skip: usize,
+    require_etag: bool,
 ) -> Result<String> {
     use windows::core::HSTRING;
 
@@ -507,8 +563,15 @@ pub fn download_extract_sans_parent(
     let request_uri = windows::Foundation::Uri::CreateUri(&HSTRING::from(url))
         .with_context(|| "Failed to convert url string to Uri.")?;
 
+    // Use ResponseHeadersRead so the body streams as we unpack. The default
+    // GetAsync completion option (ResponseContentRead) downloads the entire
+    // payload before returning, which makes the progress bar appear only after
+    // the network transfer has already finished (see #1281).
     let http_response = http_client
-        .GetAsync(&request_uri)
+        .GetWithOptionAsync(
+            &request_uri,
+            windows::Web::Http::HttpCompletionOption::ResponseHeadersRead,
+        )
         .with_context(|| "Failed to initiate download.")?
         .join()
         .with_context(|| "Failed to complete async download operation.")?;
@@ -526,6 +589,7 @@ pub fn download_extract_sans_parent(
         .map(|etag| etag.to_string())
         .unwrap_or_default();
 
+    validate_artifact_etag(&last_modified, url, require_etag)?;
     let http_response_content = http_response
         .Content()
         .with_context(|| "Failed to obtain content from http response.")?;
@@ -539,33 +603,52 @@ pub fn download_extract_sans_parent(
     let reader = windows::Storage::Streams::DataReader::CreateDataReader(&response_stream)
         .with_context(|| "Failed to create DataReader.")?;
 
+    // Prefer Partial over ReadAhead so LoadAsync can return as network bytes
+    // arrive, instead of prefetching large buffers that make the progress bar
+    // jump straight to {total}/{total}.
     reader
-        .SetInputStreamOptions(windows::Storage::Streams::InputStreamOptions::ReadAhead)
+        .SetInputStreamOptions(windows::Storage::Streams::InputStreamOptions::Partial)
         .with_context(|| "Failed to set input stream options.")?;
 
-    let mut content_length: u64 = 0;
-    let pb = if http_response_content.TryComputeLength(&mut content_length)? {
-        ProgressBar::new(content_length)
-    } else {
-        ProgressBar::new_spinner()
+    // Prefer the Content-Length header. With ResponseHeadersRead,
+    // TryComputeLength often cannot determine size yet (returns false or 0),
+    // and ProgressBar::new(0)/spinner makes {total_bytes} grow with downloads.
+    let content_length = http_response_content
+        .Headers()
+        .ok()
+        .and_then(|headers| headers.ContentLength().ok())
+        .and_then(|length| length.Value().ok())
+        .or_else(|| {
+            let mut length = 0u64;
+            match http_response_content.TryComputeLength(&mut length) {
+                Ok(true) if length > 0 => Some(length),
+                _ => None,
+            }
+        });
+
+    let pb = match content_length {
+        Some(len) => ProgressBar::new(len),
+        None => ProgressBar::new_spinner(),
     };
 
     pb.set_prefix(DOWNLOADING_PREFIX);
     pb.set_style(bar_style());
+    // Draw 0/{total} immediately so the bar is visible before the first chunk.
+    pb.tick();
 
     let response_with_pb = pb.wrap_read(DataReaderWrap(reader));
 
     unpack_sans_parent(response_with_pb, target_path, levels_to_skip)
         .with_context(|| format!("Failed to extract downloaded file from url `{}`.", url))?;
 
+    pb.finish();
+
     Ok(last_modified)
 }
 
 #[cfg(not(windows))]
 pub fn download_juliaup_version(url: &str) -> Result<Version> {
-    let response = http_client()?
-        .get(url)
-        .send()
+    let response = crate::download::send(&http_client()?, url)
         .with_context(|| format!("Failed to download from url `{}`.", url))?;
 
     let status = response.status();
@@ -599,9 +682,7 @@ pub fn download_juliaup_version(url: &str) -> Result<Version> {
 
 #[cfg(not(windows))]
 pub fn download_versiondb(url: &str, path: &Path) -> Result<()> {
-    let mut response = http_client()?
-        .get(url)
-        .send()
+    let mut response = crate::download::send(&http_client()?, url)
         .with_context(|| format!("Failed to download from url `{}`.", url))?;
 
     let status = response.status();
@@ -707,6 +788,53 @@ pub fn download_versiondb(url: &str, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Downloads metadata within a total deadline, including the response body.
+#[cfg(not(windows))]
+pub fn download_text(url: &str, deadline: std::time::Instant) -> Result<String> {
+    let timeout = deadline
+        .checked_duration_since(std::time::Instant::now())
+        .context("Metadata download timed out.")?;
+    let response = http_client()?
+        .get(url)
+        .timeout(timeout)
+        .send()?
+        .error_for_status()
+        .with_context(|| format!("Failed to download `{url}`."))?;
+    String::from_utf8(response.bytes()?.to_vec()).context("Metadata is not UTF-8.")
+}
+
+#[cfg(windows)]
+pub fn download_text(url: &str, deadline: std::time::Instant) -> Result<String> {
+    // WinRT has no request timeout, so poll and cancel the operation ourselves.
+    macro_rules! wait {
+        ($operation:expr) => {{
+            let operation = $operation?;
+            loop {
+                if std::time::Instant::now() >= deadline {
+                    let _ = operation.Cancel();
+                    bail!("Metadata download timed out: `{}`.", url);
+                }
+                if operation.Status()? != windows_future::AsyncStatus::Started {
+                    break operation.GetResults()?;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }};
+    }
+    let client = http_client()?;
+    let uri = windows::Foundation::Uri::CreateUri(&windows::core::HSTRING::from(url))?;
+    let response = wait!(client.GetWithOptionAsync(
+        &uri,
+        windows::Web::Http::HttpCompletionOption::ResponseHeadersRead
+    ));
+    response.EnsureSuccessStatusCode()?;
+    let bytes = wait!(response.Content()?.ReadAsBufferAsync());
+    let reader = windows::Storage::Streams::DataReader::FromBuffer(&bytes)?;
+    let mut data = vec![0; bytes.Length()? as usize];
+    reader.ReadBytes(&mut data)?;
+    String::from_utf8(data).context("Metadata is not UTF-8.")
+}
+
 /// Computes the relative binary path for storing in the config file.
 ///
 /// Resolves the Julia binary within `target_path` (handling .app bundles on macOS),
@@ -810,7 +938,8 @@ pub fn download_version_to_temp(
 
         #[cfg(target_os = "macos")]
         let used_dmg = {
-            let (_, used_dmg) = try_download_dmg_with_fallback(&download_url, temp_dir.path())?;
+            let (_, used_dmg) =
+                try_download_dmg_with_fallback(&download_url, temp_dir.path(), false)?;
             used_dmg
         };
 
@@ -909,6 +1038,8 @@ pub fn default_arch() -> Result<String> {
         Ok("x64".to_string())
     } else if cfg!(target_arch = "x86") {
         Ok("x86".to_string())
+    } else if cfg!(target_arch = "riscv64") {
+        Ok("riscv64".to_string())
     } else {
         bail!("Unsupported architecture for nightly channel.")
     }
@@ -936,111 +1067,103 @@ pub fn compatible_archs() -> Result<Vec<String>> {
         }
     } else if cfg!(target_arch = "aarch64") {
         Ok(vec!["aarch64".to_string()])
+    } else if cfg!(target_arch = "riscv64") {
+        Ok(vec!["riscv64".to_string()])
     } else {
         bail!("Unsupported architecture for nightly channel.")
     }
 }
 
-// which nightly channels are compatible with the current system
-pub fn get_channel_variations(channel: &str) -> Result<Vec<String>> {
-    let archs = compatible_archs()?;
+/// The `<os>-<arch>` part of the file names of julia-buildkite's nightly and
+/// PR builds (`julia-latest-linux-x86_64.tar.gz`, `julia-pr123-win64.tar.gz`)
+/// for this operating system and the juliaup arch identifier `arch`.
+pub fn build_file_platform(arch: &str) -> Result<&'static str> {
+    #[cfg(target_os = "macos")]
+    let platform = match arch {
+        "x64" => "macos-x86_64",
+        "aarch64" => "macos-aarch64",
+        _ => bail!("Unsupported architecture for nightly channel on macOS."),
+    };
 
-    let channels: Vec<String> = std::iter::once(channel.to_string())
-        .chain(
-            archs
-                .into_iter()
-                .map(|arch| format!("{}~{}", channel, arch)),
-        )
-        .collect();
-    Ok(channels)
+    #[cfg(target_os = "windows")]
+    let platform = match arch {
+        "x64" => "win64",
+        "x86" => "win32",
+        _ => bail!("Unsupported architecture for nightly channel on Windows."),
+    };
+
+    #[cfg(target_os = "linux")]
+    let platform = match arch {
+        "x64" => "linux-x86_64",
+        "x86" => "linux-i686",
+        "aarch64" => "linux-aarch64",
+        "riscv64" => "linux-riscv64",
+        _ => bail!("Unsupported architecture for nightly channel on Linux."),
+    };
+
+    #[cfg(target_os = "freebsd")]
+    let platform = match arch {
+        "x64" => "freebsd-x86_64",
+        _ => bail!("Unsupported architecture for nightly channel on FreeBSD."),
+    };
+
+    Ok(platform)
 }
 
-// considers the nightly channels as system channels
-// XXX: does not account for PR channels
-pub fn is_valid_channel(versions_db: &JuliaupVersionDB, channel: &String) -> Result<bool> {
-    let regular = versions_db.has_channel(channel);
-
-    let nightly_chans = get_channel_variations("nightly")?;
-
-    let nightly = nightly_chans.contains(channel);
-    Ok(regular || nightly)
-}
-
-pub fn is_pr_channel(channel: &str) -> bool {
-    Regex::new(r"^(pr\d+)(~|$)").unwrap().is_match(channel)
-}
-
-fn parse_nightly_channel_or_id(channel: &str) -> Option<String> {
-    let nightly_re =
-        Regex::new(r"^((?:nightly|latest)|latest|(\d+\.\d+)-(?:nightly|latest))").unwrap();
-
-    let caps = nightly_re.captures(channel)?;
-    if let Some(xy_match) = caps.get(2) {
-        Some(xy_match.as_str().to_string())
-    } else {
-        Some("".to_string())
+fn with_arch(channel: &str, arch: Option<&str>) -> String {
+    match arch {
+        Some(arch) => format!("{}~{}", channel, arch),
+        None => channel.to_string(),
     }
 }
 
-// Identify the unversioned name of a nightly (e.g., `latest-macos-x86_64`) for a channel
-pub fn channel_to_name(channel: &str) -> Result<String> {
-    let mut parts = channel.splitn(2, '~');
+/// The nightly and PR channels that can be installed on this machine, as
+/// `(channel, build)` pairs for `juliaup list` and the GUI, where `build` names
+/// the file the channel resolves to (e.g. `latest-linux-x86_64`).
+///
+/// Without a catalog the generic `nightly` and `x.y-nightly` placeholders are
+/// listed instead; `pr{number}` is always a placeholder.
+pub fn available_nightly_channels(
+    nightlies: Option<&NightliesDb>,
+) -> Result<Vec<(String, String)>> {
+    let archs: Vec<Option<String>> = std::iter::once(None)
+        .chain(compatible_archs()?.into_iter().map(Some))
+        .collect();
+    let default_arch = default_arch()?;
+    let mut rows = Vec::new();
 
-    let channel = parts.next().expect("Failed to parse channel name.");
-
-    let version = if let Some(version_prefix) = parse_nightly_channel_or_id(channel) {
-        if version_prefix.is_empty() {
-            "latest".to_string()
-        } else {
-            format!("{}-latest", version_prefix)
+    match nightlies {
+        Some(nightlies) => rows.extend(nightlies.rows()?),
+        None => {
+            for channel in ["nightly", "x.y-nightly"] {
+                for arch in &archs {
+                    let platform = build_file_platform(arch.as_deref().unwrap_or(&default_arch))?;
+                    rows.push((
+                        with_arch(channel, arch.as_deref()),
+                        format!("latest-{}", platform),
+                    ));
+                }
+            }
         }
-    } else {
-        channel.to_string()
-    };
-    let arch = match parts.next() {
-        Some(arch) => arch.to_string(),
-        None => default_arch()?,
-    };
+    }
 
-    let os_arch_suffix = {
-        #[cfg(target_os = "macos")]
-        if arch == "x64" {
-            "macos-x86_64"
-        } else if arch == "aarch64" {
-            "macos-aarch64"
-        } else {
-            bail!("Unsupported architecture for nightly channel on macOS.")
-        }
+    for arch in &archs {
+        let platform = build_file_platform(arch.as_deref().unwrap_or(&default_arch))?;
+        rows.push((
+            with_arch("pr{number}", arch.as_deref()),
+            format!("pr{{number}}-{}", platform),
+        ));
+    }
 
-        #[cfg(target_os = "windows")]
-        if arch == "x64" {
-            "win64"
-        } else if arch == "x86" {
-            "win32"
-        } else {
-            bail!("Unsupported architecture for nightly channel on Windows.")
-        }
+    Ok(rows)
+}
 
-        #[cfg(target_os = "linux")]
-        if arch == "x64" {
-            "linux-x86_64"
-        } else if arch == "x86" {
-            "linux-i686"
-        } else if arch == "aarch64" {
-            "linux-aarch64"
-        } else {
-            bail!("Unsupported architecture for nightly channel on Linux.")
-        }
-
-        #[cfg(target_os = "freebsd")]
-        if arch == "x64" {
-            "freebsd-x86_64"
-        } else {
-            bail!("Unsupported architecture for nightly channel on FreeBSD.")
-        }
-    };
-
-    Ok(version.to_string() + "-" + os_arch_suffix)
+/// Recognizes database channels and nightly/PR channel syntax. Availability
+/// of direct downloads is checked when resolving the build.
+pub fn is_valid_channel(versions_db: &JuliaupVersionDB, channel: &str) -> bool {
+    versions_db.has_channel(channel)
+        || ChannelName::parse(channel)
+            .is_ok_and(|name| name.is_nightly() || (name.is_pr() && name.variants.is_empty()))
 }
 
 fn query_julia_version(julia_path: &Path) -> Result<String> {
@@ -1066,17 +1189,6 @@ pub fn install_from_url(
     #[cfg_attr(not(target_os = "macos"), allow(unused))] is_pr: bool,
     paths: &GlobalPaths,
 ) -> Result<(crate::config_file::JuliaupConfigChannel, bool)> {
-    // Check if the nightly server supports etag headers (required for nightly/PR channels)
-    // Do this BEFORE downloading to avoid wasting bandwidth
-    if !check_server_supports_nightlies()
-        .context("Failed to check if nightly server supports etag headers")?
-    {
-        bail!(
-            "The configured nightly server does not support etag headers, which are required for nightly and PR channels.\n\
-            Nightly and PR channels cannot be installed from this server."
-        );
-    }
-
     // Download and extract into a temporary directory
     let temp_dir = Builder::new()
         .prefix("julia-temp-")
@@ -1084,16 +1196,16 @@ pub fn install_from_url(
         .expect("Failed to create temporary directory");
 
     #[cfg(target_os = "macos")]
-    let (server_etag, used_dmg) = try_download_dmg_with_fallback(url, temp_dir.path())?;
+    let (server_etag, used_dmg) = try_download_dmg_with_fallback(url, temp_dir.path(), true)?;
 
     #[cfg(not(target_os = "macos"))]
     let (server_etag, used_dmg) = {
-        let download_result = download_extract_sans_parent(url.as_ref(), temp_dir.path(), 1);
+        let download_result = download_extract_archive(url.as_ref(), temp_dir.path(), 1, true);
         match download_result {
             Ok(last_updated) => (last_updated, false),
             Err(e) => {
                 std::fs::remove_dir_all(temp_dir.path())?;
-                bail!("Failed to download and extract pr or nightly: {}", e);
+                bail!("Failed to download and extract pr or nightly: {:#}", e);
             }
         }
     };
@@ -1159,22 +1271,83 @@ fn github_api_token() -> Option<String> {
         .find_map(|var| std::env::var(var).ok().filter(|token| !token.is_empty()))
 }
 
-/// Extracts the head commit sha from a GitHub
+/// The lifecycle state of a pull request, as reported by the GitHub API.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PrState {
+    Open,
+    Merged,
+    Closed,
+}
+
+impl PrState {
+    /// Past-tense description used in the "this channel is done" notice.
+    fn description(&self) -> Option<&'static str> {
+        match self {
+            PrState::Open => None,
+            PrState::Merged => Some("merged"),
+            PrState::Closed => Some("closed"),
+        }
+    }
+}
+
+/// The parts of a GitHub `GET /repos/{owner}/{repo}/pulls/{number}` response
+/// that juliaup cares about.
+#[derive(Clone, Debug)]
+struct PrInfo {
+    head_sha: String,
+    state: PrState,
+}
+
+/// Extracts the head commit sha and lifecycle state from a GitHub
 /// `GET /repos/{owner}/{repo}/pulls/{number}` response body.
-fn pr_head_sha_from_api_response(body: &str) -> Result<String> {
+fn pr_info_from_api_response(body: &str) -> Result<PrInfo> {
     let parsed: serde_json::Value = serde_json::from_str(body)
         .with_context(|| "Failed to parse the GitHub API response as JSON.")?;
     let sha = parsed
         .pointer("/head/sha")
         .and_then(|sha| sha.as_str())
         .ok_or_else(|| anyhow!("The GitHub API response did not contain a head commit sha."))?;
-    Ok(sha.to_lowercase())
+
+    // `merged` is only present on the single-PR endpoint, so fall back to
+    // `merged_at` and treat anything else that is not open as plain closed.
+    let merged = parsed
+        .pointer("/merged")
+        .and_then(|merged| merged.as_bool())
+        .unwrap_or_else(|| {
+            parsed
+                .pointer("/merged_at")
+                .map(|merged_at| !merged_at.is_null())
+                .unwrap_or(false)
+        });
+    let state = if merged {
+        PrState::Merged
+    } else if parsed.pointer("/state").and_then(|state| state.as_str()) == Some("closed") {
+        PrState::Closed
+    } else {
+        PrState::Open
+    };
+
+    Ok(PrInfo {
+        head_sha: sha.to_lowercase(),
+        state,
+    })
 }
 
-/// Resolves a Julia pull request number to the current head commit sha of the
-/// PR branch via the GitHub API.
+fn pr_title_from_api_response(body: &str) -> Result<String> {
+    let parsed: serde_json::Value = serde_json::from_str(body)
+        .with_context(|| "Failed to parse the GitHub API response as JSON.")?;
+    let title = parsed
+        .get("title")
+        .and_then(|title| title.as_str())
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .ok_or_else(|| anyhow!("The GitHub API response did not contain a PR title."))?;
+    Ok(title.to_string())
+}
+
+/// Fetches the GitHub API response for a Julia pull request.
 #[cfg(not(windows))]
-fn resolve_pr_head_sha(pr_number: u64) -> Result<String> {
+fn github_pr_api_response(pr_number: u64) -> Result<String> {
     let url = format!(
         "https://api.github.com/repos/JuliaLang/julia/pulls/{}",
         pr_number
@@ -1211,13 +1384,12 @@ fn resolve_pr_head_sha(pr_number: u64) -> Result<String> {
         _ => {}
     }
 
-    pr_head_sha_from_api_response(&response.text()?)
+    Ok(response.text()?)
 }
 
-/// Resolves a Julia pull request number to the current head commit sha of the
-/// PR branch via the GitHub API.
+/// Fetches the GitHub API response for a Julia pull request.
 #[cfg(windows)]
-fn resolve_pr_head_sha(pr_number: u64) -> Result<String> {
+fn github_pr_api_response(pr_number: u64) -> Result<String> {
     use windows::core::HSTRING;
     use windows::Foundation::Uri;
     use windows::Web::Http::HttpMethod;
@@ -1287,7 +1459,18 @@ fn resolve_pr_head_sha(pr_number: u64) -> Result<String> {
         .with_context(|| "Failed to read http response.")?
         .to_string();
 
-    pr_head_sha_from_api_response(&body)
+    Ok(body)
+}
+
+/// Resolves a Julia pull request number to the current head commit sha of the
+/// PR branch and its lifecycle state via the GitHub API.
+fn resolve_pr_info(pr_number: u64) -> Result<PrInfo> {
+    pr_info_from_api_response(&github_pr_api_response(pr_number)?)
+}
+
+/// Returns the current title of a Julia pull request from the GitHub API.
+pub fn get_julia_pr_title(pr_number: u64) -> Result<String> {
+    pr_title_from_api_response(&github_pr_api_response(pr_number)?)
 }
 
 /// Checks whether `url` exists via an HTTP HEAD request. Connection-level
@@ -1351,9 +1534,8 @@ fn pr_staging_url_path(head_sha: &str, os_arch: &str) -> Result<String> {
     ))
 }
 
-/// Maps a juliaup arch identifier (as produced by `channel_to_name`) to the
-/// `<os>-<arch>` suffix that julia-buildkite uses for the file names of
-/// staged PR builds (the `UPLOAD_FILENAME` vocabulary of its
+/// Maps a `build_file_platform` identifier to the `<os>-<arch>` suffix that
+/// julia-buildkite uses for the file names of staged PR builds (the `UPLOAD_FILENAME` vocabulary of its
 /// `utilities/build_envs.sh` and `utilities/extract_triplet.sh`).
 fn pr_staging_os_arch(arch: &str) -> Result<&'static str> {
     match arch {
@@ -1395,37 +1577,38 @@ fn legacy_pr_download_url_path(id: &str, arch: &str) -> Option<String> {
     }
 }
 
-/// Determines the download URL for a PR channel (e.g. `pr12345`).
+/// Determines the download URL for a PR channel (e.g. `pr12345`) on the
+/// platform named by the juliaup arch identifier `arch` (`x64`, ...).
 ///
 /// CI stages pull request builds write-once into an ephemeral bucket, keyed
 /// by the head commit sha of the PR (JuliaCI/julia-buildkite#544). We resolve
 /// the PR number to its head sha via the GitHub API and use that location if
 /// the build exists there, otherwise we fall back to the legacy pre-migration
 /// location in the nightlies bucket.
-fn resolve_pr_download_url(id: &str, arch: &str) -> Result<Url> {
-    let pr_number: u64 = id
-        .strip_prefix("pr")
-        .unwrap_or(id)
-        .parse()
-        .with_context(|| format!("Failed to parse a pull request number from `{}`.", id))?;
-    let os_arch = pr_staging_os_arch(arch)?;
+///
+/// Also returns the lifecycle state of the PR when the GitHub API lookup
+/// succeeded, so that callers can point out that a merged or closed PR will
+/// not produce further builds.
+fn resolve_pr_download_url(pr_number: u64, arch: &str) -> Result<(Url, Option<PrState>)> {
+    let platform = build_file_platform(arch)?;
+    let os_arch = pr_staging_os_arch(platform)?;
 
     // The GitHub API lookup can fail without dooming the install (e.g.
     // anonymous requests are rate-limited), so remember the error and try
     // the legacy location before giving up.
-    let (staging_url, head_sha_error) = match resolve_pr_head_sha(pr_number) {
-        Ok(head_sha) => {
+    let (staging_url, pr_state, head_sha_error) = match resolve_pr_info(pr_number) {
+        Ok(info) => {
             let base_url = get_juliaprs_base_url()?;
-            let path = pr_staging_url_path(&head_sha, os_arch)?;
+            let path = pr_staging_url_path(&info.head_sha, os_arch)?;
             let url = base_url.join(&path).with_context(|| {
                 format!(
                     "Failed to construct a valid url from '{}' and '{}'.",
                     base_url, path
                 )
             })?;
-            (Some(url), None)
+            (Some(url), Some(info.state), None)
         }
-        Err(e) => (None, Some(e)),
+        Err(e) => (None, None, Some(e)),
     };
 
     // Note: the staging bucket only grants public GetObject (no ListBucket),
@@ -1433,14 +1616,14 @@ fn resolve_pr_download_url(id: &str, arch: &str) -> Result<Url> {
     // treats any unsuccessful status as "not there".
     if let Some(url) = staging_url {
         if url_exists(url.as_str())? {
-            return Ok(url);
+            return Ok((url, pr_state));
         }
     }
 
     // LEGACY FALLBACK -- delete together with `legacy_pr_download_url_path`:
     // PRs built before the CI migration are still served from the nightlies
     // bucket until they age out.
-    if let Some(legacy_path) = legacy_pr_download_url_path(id, arch) {
+    if let Some(legacy_path) = legacy_pr_download_url_path(&format!("pr{}", pr_number), platform) {
         let base_url = get_julianightlies_base_url()?;
         let url = base_url.join(&legacy_path).with_context(|| {
             format!(
@@ -1449,7 +1632,7 @@ fn resolve_pr_download_url(id: &str, arch: &str) -> Result<Url> {
             )
         })?;
         if url_exists(url.as_str())? {
-            return Ok(url);
+            return Ok((url, pr_state));
         }
     }
 
@@ -1459,7 +1642,7 @@ fn resolve_pr_download_url(id: &str, arch: &str) -> Result<Url> {
          pull request may need to be re-run to build fresh binaries, or the pull request may \
          predate PR binary uploads.",
         pr_number,
-        arch
+        platform
     );
     Err(match head_sha_error {
         Some(e) => e.context(not_found),
@@ -1467,99 +1650,98 @@ fn resolve_pr_download_url(id: &str, arch: &str) -> Result<Url> {
     })
 }
 
-/// Installs a non-database version (nightly/PR) of Julia.
+fn has_installed_nightly(config: &JuliaupConfig) -> bool {
+    config.installed_channels.iter().any(|(name, channel)| {
+        matches!(channel, JuliaupConfigChannel::DirectDownloadChannel { .. })
+            && crate::channel_name::is_nightly_channel(name)
+    })
+}
+
+fn update_nightlies_db(paths: &GlobalPaths) -> Result<NightliesDb> {
+    crate::nightlies_db::refresh(paths, std::time::Duration::from_secs(30))
+}
+
+/// The catalog to install from. Nightly channels come and go with release
+/// branches, so prefer a fresh copy over the cache.
+fn nightlies_db_for_install(paths: &GlobalPaths) -> Result<NightliesDb> {
+    match update_nightlies_db(paths) {
+        Ok(db) => Ok(db),
+        Err(e) => match load_nightlies_db(paths) {
+            Some(db) => {
+                print_juliaup_style(
+                    "Warning",
+                    &format!(
+                        "Failed to refresh the list of nightly builds, using the cached copy: {}",
+                        e
+                    ),
+                    JuliaupMessageType::Warning,
+                );
+                Ok(db)
+            }
+            None => Err(e.context("Failed to download the list of nightly builds.")),
+        },
+    }
+}
+
+/// The catalog for `juliaup list` and the GUI, refreshed if older than a day.
+/// `None` if there is neither a cache nor a network connection.
+pub fn nightlies_db_for_listing(paths: &GlobalPaths) -> Option<NightliesDb> {
+    if cache_is_fresh(paths) {
+        return load_nightlies_db(paths);
+    }
+    match crate::nightlies_db::refresh(paths, std::time::Duration::from_secs(5)) {
+        Ok(db) => Some(db),
+        Err(e) => {
+            log::debug!("Failed to refresh nightly listing: {:?}", e);
+            load_nightlies_db(paths)
+        }
+    }
+}
+
+/// Applies `JULIAUP_NIGHTLY_SERVER` to a catalog URL. Only files on the
+/// official nightly server are redirected; the catalog also lists files on
+/// other hosts (e.g. `nogpl` builds).
+fn mirrored_nightly_url(url: &str) -> Result<Url> {
+    const OFFICIAL_NIGHTLIES_SERVER: &str = "https://julialangnightlies-s3.julialang.org/";
+
+    let parsed = Url::parse(url).with_context(|| format!("Failed to parse `{}` as a url.", url))?;
+    if parsed.scheme() != "https" && !crate::utils::is_loopback_http(&parsed) {
+        bail!("Nightly download URL must use HTTPS: `{}`.", url);
+    }
+    let base_url = get_julianightlies_base_url()?;
+    match url.strip_prefix(OFFICIAL_NIGHTLIES_SERVER) {
+        Some(path) if base_url.as_str() != OFFICIAL_NIGHTLIES_SERVER => {
+            base_url.join(path).with_context(|| {
+                format!(
+                    "Failed to construct a valid url from '{}' and '{}'.",
+                    base_url, path
+                )
+            })
+        }
+        _ => Ok(parsed),
+    }
+}
+
+/// Installs a nightly or PR channel.
 /// Returns the config channel and a bool indicating whether a DMG installer was used (macOS only).
 pub fn install_non_db_version(
     channel: &str,
-    name: &String,
     paths: &GlobalPaths,
 ) -> Result<(crate::config_file::JuliaupConfigChannel, bool)> {
-    // Check if the nightly server supports etag headers (required for nightly/PR channels)
-    if !check_server_supports_nightlies()
-        .context("Failed to check if nightly server supports etag headers")?
-    {
-        bail!(
-            "The configured nightly server does not support etag headers, which are required for nightly and PR channels.\n\
-            Nightly and PR channels cannot be installed from this server."
-        );
-    }
+    let name = ChannelName::parse(channel)?;
+    let arch = name.arch.clone().map_or_else(default_arch, Ok)?;
 
-    // Determine the download URL
-    let mut parts = name.splitn(2, '-');
-
-    let mut id = parts
-        .next()
-        .expect("Failed to parse channel name.")
-        .to_string();
-    let mut arch = parts.next().expect("Failed to parse channel name.");
-
-    // Check for the case where name is given as "x.y-latest-...", in which case
-    // we peel off the "latest" part of the `arch` and attach it to the `id``.
-    if arch.starts_with("latest") {
-        let mut parts = arch.splitn(2, '-');
-        let nightly = parts.next().expect("Failed to parse channel name.");
-        id.push('-');
-        id.push_str(nightly);
-        arch = parts.next().expect("Failed to parse channel name.");
-    }
-
-    let nightly_version = parse_nightly_channel_or_id(&id);
-
-    let download_url = if let Some(nightly_version) = nightly_version {
-        let nightly_folder = if nightly_version.is_empty() {
-            "".to_string() // No version folder
-        } else {
-            format!("/{}", nightly_version) // Use version as folder
-        };
-        let download_url_path = match arch {
-            "macos-x86_64" => Ok(format!(
-                "bin/macos/x86_64{}/julia-latest-macos-x86_64.tar.gz",
-                nightly_folder
-            )),
-            "macos-aarch64" => Ok(format!(
-                "bin/macos/aarch64{}/julia-latest-macos-aarch64.tar.gz",
-                nightly_folder
-            )),
-            "win64" => Ok(format!(
-                "bin/winnt/x64{}/julia-latest-win64.tar.gz",
-                nightly_folder
-            )),
-            "win32" => Ok(format!(
-                "bin/winnt/x86{}/julia-latest-win32.tar.gz",
-                nightly_folder
-            )),
-            "linux-x86_64" => Ok(format!(
-                "bin/linux/x86_64{}/julia-latest-linux-x86_64.tar.gz",
-                nightly_folder
-            )),
-            "linux-i686" => Ok(format!(
-                "bin/linux/i686{}/julia-latest-linux-i686.tar.gz",
-                nightly_folder
-            )),
-            "linux-aarch64" => Ok(format!(
-                "bin/linux/aarch64{}/julia-latest-linux-aarch64.tar.gz",
-                nightly_folder
-            )),
-            "freebsd-x86_64" => Ok(format!(
-                "bin/freebsd/x86_64{}/julia-latest-freebsd-x86_64.tar.gz",
-                nightly_folder
-            )),
-            _ => Err(anyhow!("Unknown nightly.")),
-        }?;
-
-        let download_url_base = get_julianightlies_base_url()?;
-        download_url_base
-            .join(download_url_path.as_str())
-            .with_context(|| {
-                format!(
-                    "Failed to construct a valid url from '{}' and '{}'.",
-                    download_url_base, download_url_path
-                )
-            })?
-    } else if id.starts_with("pr") {
-        resolve_pr_download_url(&id, arch)?
-    } else {
-        bail!("Unknown non-db channel.")
+    let (download_url, label) = match name.base {
+        ChannelBase::Nightly { .. } => {
+            let nightlies = nightlies_db_for_install(paths)?;
+            let file = nightlies.lookup(&name)?;
+            (mirrored_nightly_url(&file.url)?, file.label())
+        }
+        ChannelBase::Pr(pr_number) => (
+            resolve_pr_download_url(pr_number, &arch)?.0,
+            format!("pr{}-{}", pr_number, build_file_platform(&arch)?),
+        ),
+        ChannelBase::Db(_) => bail!("'{}' is not a nightly or PR channel.", channel),
     };
 
     let child_target_foldername = format!("julia-{}", channel);
@@ -1570,12 +1752,11 @@ pub fn install_non_db_version(
 
     print_juliaup_style(
         "Installing",
-        &format!("Julia {}", name),
+        &format!("Julia {}", label),
         JuliaupMessageType::Progress,
     );
 
-    let (channel_data, used_dmg) =
-        install_from_url(&download_url, &rel_path, is_pr_channel(channel), paths)?;
+    let (channel_data, used_dmg) = install_from_url(&download_url, &rel_path, name.is_pr(), paths)?;
 
     Ok((channel_data, used_dmg))
 }
@@ -2041,14 +2222,11 @@ fn get_shell_script_juliaup_content(
 ) -> Result<Vec<u8>> {
     let mut result: Vec<u8> = Vec::new();
 
-    let bin_path_str = match bin_path.to_str() {
+    let home = dirs::home_dir();
+
+    let bin_path_str = match shell_quoted_path(bin_path, home.as_deref()) {
         Some(s) => s,
         None =>  bail!("Could not create UTF-8 string from passed-in binary application path. Currently only valid UTF-8 paths are supported"),
-    };
-
-    let juliauphome_str = match juliauphome.to_str() {
-        Some(s) => s,
-        None => bail!("Could not create UTF-8 string from juliaup home path."),
     };
 
     result.extend_from_slice(S_MARKER);
@@ -2058,14 +2236,14 @@ fn get_shell_script_juliaup_content(
         .and_then(|n| n.to_str())
         .ok_or_else(|| anyhow!("Could not determine file name for path: {}", path.display()))?;
     if file_name == ".zshrc" {
-        append_zsh_content(&mut result, bin_path_str);
+        append_zsh_content(&mut result, &bin_path_str);
     } else if path.file_name().unwrap() == ".cshrc" || path.file_name().unwrap() == ".tcshrc" {
-        append_csh_content(&mut result, bin_path_str);
+        append_csh_content(&mut result, &bin_path_str);
     } else {
-        append_sh_content(&mut result, bin_path_str);
+        append_sh_content(&mut result, &bin_path_str);
     }
     if file_name == ".zshrc" || file_name.starts_with(".bash") {
-        append_completions_content(&mut result, file_name, juliauphome_str);
+        append_completions_content(&mut result, file_name, juliauphome, home.as_deref())?;
     }
     result.extend_from_slice(b"\n");
     result.extend_from_slice(E_MARKER);
@@ -2073,11 +2251,41 @@ fn get_shell_script_juliaup_content(
     Ok(result)
 }
 
+/// Quotes `path` for a shell script, writing a leading home directory as `${HOME}` so that
+/// rc files shared between machines still work.
+fn shell_quoted_path(path: &Path, home: Option<&Path>) -> Option<String> {
+    let path_str = path.to_str()?;
+    // The path of the running executable can have symlinks resolved, so also try the
+    // resolved home directory.
+    let rest = home
+        .into_iter()
+        .flat_map(|h| [Some(h.to_path_buf()), h.canonicalize().ok()])
+        .flatten()
+        .find_map(|h| path.strip_prefix(h).ok().map(|rest| rest.to_path_buf()));
+    let (prefix, rest) = match rest {
+        Some(rest) if rest.as_os_str().is_empty() => ("${HOME}", String::new()),
+        Some(rest) => ("${HOME}", format!("/{}", rest.to_str()?)),
+        None => ("", path_str.to_string()),
+    };
+    // `${HOME}` needs double quotes to expand. The rest goes in single quotes if double
+    // quotes would not keep it literal.
+    if rest.contains(['$', '`', '"', '\\', '\'']) {
+        let rest = rest.replace('\'', r"'\''");
+        if prefix.is_empty() {
+            Some(format!("'{rest}'"))
+        } else {
+            Some(format!("\"{prefix}\"'{rest}'"))
+        }
+    } else {
+        Some(format!("\"{prefix}{rest}\""))
+    }
+}
+
 fn append_zsh_content(buf: &mut Vec<u8>, path_str: &str) {
     // zsh specific syntax for path extension
     let content = formatdoc!(
         "
-            path=('{}' $path)
+            path=({} $path)
             export PATH
         ",
         path_str
@@ -2118,19 +2326,30 @@ fn append_sh_content(buf: &mut Vec<u8>, path_str: &str) {
     buf.extend_from_slice(content.as_bytes());
 }
 
-fn append_completions_content(buf: &mut Vec<u8>, file_name: &str, juliauphome: &str) {
-    let (shell, ext) = if file_name == ".zshrc" {
-        ("zsh", "zsh")
+fn append_completions_content(
+    buf: &mut Vec<u8>,
+    file_name: &str,
+    juliauphome: &Path,
+    home: Option<&Path>,
+) -> Result<()> {
+    let completions_file = if file_name == ".zshrc" {
+        "zsh.zsh"
     } else {
-        ("bash", "sh")
+        "bash.sh"
+    };
+    let completions_path = juliauphome.join("completions").join(completions_file);
+    let completions_str = match shell_quoted_path(&completions_path, home) {
+        Some(s) => s,
+        None => bail!("Could not create UTF-8 string from juliaup home path."),
     };
     let content = formatdoc!(
         r#"
             # Tab completion for juliaup and julia channel selection
-            [ -f "{juliauphome}/completions/{shell}.{ext}" ] && source "{juliauphome}/completions/{shell}.{ext}"
+            [ -f {completions_str} ] && source {completions_str}
         "#,
     );
     buf.extend_from_slice(content.as_bytes());
+    Ok(())
 }
 
 fn match_markers(buffer: &[u8]) -> Result<Option<(usize, usize)>> {
@@ -2311,7 +2530,36 @@ pub fn refresh_existing_shell_init_blocks(bin_path: &Path, juliauphome: &Path) -
     Ok(())
 }
 
-pub fn update_version_db(channel: &Option<String>, paths: &GlobalPaths) -> Result<()> {
+/// The channel a new installation starts with: `release`, or `nightly` on
+/// platforms that have no Julia release yet (riscv64 before 1.14).
+pub fn choose_default_channel(paths: &GlobalPaths) -> Result<&'static str> {
+    let mut version_db = load_versions_db(paths).with_context(|| "Failed to load versions db.")?;
+    // The bundled db only changes with a juliaup release, so look online
+    // before settling for `nightly`. That does not need the db, so a failed
+    // update (offline, or a platform whose db is not published yet) is fine.
+    if version_db.default_channel() != "release" {
+        if let Err(e) = update_version_db(&None, false, paths) {
+            log::debug!("Failed to update the versions db: {:?}", e);
+        }
+        version_db = load_versions_db(paths).with_context(|| "Failed to load versions db.")?;
+    }
+
+    let channel = version_db.default_channel();
+    if channel != "release" {
+        print_juliaup_style(
+            "Defaulting",
+            &format!("to '{channel}', as no Julia release is available for this platform yet"),
+            JuliaupMessageType::Warning,
+        );
+    }
+    Ok(channel)
+}
+
+pub fn update_version_db(
+    channel: &Option<String>,
+    update_direct_downloads: bool,
+    paths: &GlobalPaths,
+) -> Result<()> {
     print_juliaup_style(
         "Checking",
         "for new Julia versions",
@@ -2434,7 +2682,22 @@ pub fn update_version_db(channel: &Option<String>, paths: &GlobalPaths) -> Resul
         delete_old_version_db = true;
     }
 
-    let direct_download_etags = download_direct_download_etags(channel, &old_config_file.data)?;
+    // Only refresh the catalog for users of nightlies; it is not needed to
+    // update installed channels, which is done using the ETag of the artifact.
+    if update_direct_downloads
+        && has_installed_nightly(&old_config_file.data)
+        && !cache_is_fresh(paths)
+    {
+        if let Err(e) = update_nightlies_db(paths) {
+            log::debug!("Failed to refresh the nightlies db: {:?}", e);
+        }
+    }
+
+    let direct_download_etags = if update_direct_downloads {
+        download_direct_download_etags(channel, &old_config_file.data)?
+    } else {
+        Vec::new()
+    };
 
     let mut new_config_file = load_mut_config_db(paths).with_context(|| {
         "`run_command_update_version_db` command failed to load configuration db."
@@ -2491,7 +2754,13 @@ pub fn update_version_db(channel: &Option<String>, paths: &GlobalPaths) -> Resul
         }
     }
 
-    new_config_file.data.last_version_db_update = Some(chrono::Utc::now());
+    // Self-update skips nightly/PR checks, so leave this timestamp unchanged:
+    // the launcher uses it to decide when those checks are due. Changing it
+    // would also cause a concurrent refresh that checks nightly/PR builds to
+    // discard its results at the configuration equality check above.
+    if update_direct_downloads {
+        new_config_file.data.last_version_db_update = Some(chrono::Utc::now());
+    }
 
     if let Some(temp_versiondb_download_path) = temp_versiondb_download_path {
         retry_rename(&temp_versiondb_download_path, &paths.versiondb)?;
@@ -2538,6 +2807,27 @@ where
     }
 }
 
+/// Tells the user that a PR channel has reached the end of its life, because
+/// the pull request it tracks was merged or closed and will therefore not
+/// produce any further builds.
+fn print_pr_finished_notice(channel: &str, pr_number: u64, state: PrState) {
+    let description = match state.description() {
+        Some(description) => description,
+        None => return,
+    };
+
+    print_juliaup_style(
+        "Note",
+        &format!(
+            "{} was {}: https://github.com/JuliaLang/julia/pull/{}",
+            style(channel).bold(),
+            description,
+            pr_number
+        ),
+        JuliaupMessageType::Warning,
+    );
+}
+
 /// The URL a direct-download channel should currently be served from.
 ///
 /// Nightly URLs are stable (`julia-latest-*`), but PR builds are staged at a
@@ -2546,19 +2836,26 @@ where
 /// at install time, and fall back to the recorded URL if resolution fails
 /// (e.g. offline, GitHub API rate limit).
 fn current_direct_download_url(channel: &str, recorded_url: &str) -> String {
-    if !is_pr_channel(channel) {
-        return recorded_url.to_string();
-    }
+    let (pr_number, arch) = match ChannelName::parse(channel) {
+        Ok(ChannelName {
+            base: ChannelBase::Pr(pr_number),
+            arch,
+            ..
+        }) => (pr_number, arch),
+        _ => return recorded_url.to_string(),
+    };
 
-    let resolved = channel_to_name(channel).and_then(|name| {
-        let (id, arch) = name
-            .split_once('-')
-            .ok_or_else(|| anyhow!("Failed to parse channel name."))?;
-        resolve_pr_download_url(id, arch)
-    });
+    let resolved = arch
+        .map_or_else(default_arch, Ok)
+        .and_then(|arch| resolve_pr_download_url(pr_number, &arch));
 
     match resolved {
-        Ok(url) => url.to_string(),
+        Ok((url, pr_state)) => {
+            if let Some(state) = pr_state {
+                print_pr_finished_notice(channel, pr_number, state);
+            }
+            url.to_string()
+        }
         Err(e) => {
             log::debug!(
                 "Failed to re-resolve the download location of channel '{}', keeping `{}`: {:?}",
@@ -2604,9 +2901,6 @@ fn download_direct_download_etags(
     use windows::Web::Http::HttpMethod;
     use windows::Web::Http::HttpRequestMessage;
 
-    // Check if the server supports etag headers (required for nightly/PR updates)
-    let server_supports_etag = check_server_supports_nightlies().unwrap_or(false);
-
     let http_client = http_client()?;
 
     let mut requests = Vec::new();
@@ -2623,13 +2917,6 @@ fn download_direct_download_etags(
             url, binary_path, ..
         } = installed_channel
         {
-            // If server doesn't support etag, we can't check for updates on nightly/PR channels
-            // Return None gracefully so the update process can continue with other channels
-            if !server_supports_etag {
-                requests.push((channel_name.clone(), None));
-                continue;
-            }
-
             let http_client = http_client.clone();
             let url_clone = url.clone();
             let binary_path_clone = binary_path.clone();
@@ -2693,9 +2980,6 @@ fn download_direct_download_etags(
 ) -> Result<DirectDownloadUpdateInfo> {
     use std::sync::Arc;
 
-    // Check if the server supports etag headers (required for nightly/PR updates)
-    let server_supports_etag = check_server_supports_nightlies().unwrap_or(false);
-
     let client = Arc::new(http_client()?);
 
     let mut requests = Vec::new();
@@ -2712,13 +2996,6 @@ fn download_direct_download_etags(
             url, binary_path, ..
         } = installed_channel
         {
-            // If server doesn't support etag, we can't check for updates on nightly/PR channels
-            // Return None gracefully so the update process can continue with other channels
-            if !server_supports_etag {
-                requests.push((channel_name.clone(), None));
-                continue;
-            }
-
             let client = Arc::clone(&client);
             let url_clone = url.clone();
             let binary_path_clone = binary_path.clone();
@@ -2768,19 +3045,42 @@ fn download_direct_download_etags(
 }
 
 #[cfg(target_os = "macos")]
+fn parse_pr_codesign_choice(value: &str) -> Result<bool> {
+    if value.eq_ignore_ascii_case("yes") {
+        Ok(true)
+    } else if value.eq_ignore_ascii_case("no") {
+        Ok(false)
+    } else {
+        bail!("Invalid JULIAUP_PR_CODESIGN value '{value}'; expected 'yes' or 'no'.")
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn prompt_and_codesign_pr_build(dir: &Path) -> Result<bool> {
     use std::io::{self, Write};
 
     eprintln!("\nWARNING: PR builds are not code-signed for macOS.");
     eprintln!("         The Julia binary will fail to run unless you codesign it locally.");
-    eprint!("\nWould you like to automatically codesign this PR build now? [Y/n]: ");
-    io::stderr().flush()?;
 
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-    let input = input.trim().to_lowercase();
+    let should_codesign = match std::env::var("JULIAUP_PR_CODESIGN") {
+        Ok(value) => parse_pr_codesign_choice(&value)?,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            bail!("JULIAUP_PR_CODESIGN must contain valid Unicode.")
+        }
+        Err(std::env::VarError::NotPresent) => {
+            eprint!("\nWould you like to automatically codesign this PR build now? [Y/n]: ");
+            io::stderr().flush()?;
 
-    if input == "n" || input == "no" {
+            // An empty read means stdin is closed (piped or scripted input). Fall
+            // back to the `[Y/n]` default rather than failing, so non-interactive
+            // installs keep working the way they did before.
+            let mut input = String::new();
+            io::stdin().read_line(&mut input)?;
+            !matches!(input.trim().to_ascii_lowercase().as_str(), "n" | "no")
+        }
+    };
+
+    if !should_codesign {
         eprintln!("\nSkipping codesigning. You can manually codesign later with:");
         eprintln!(
             "  find {} -type f -perm +111 -exec codesign --force --sign - {{}} \\;",
@@ -2880,6 +3180,16 @@ mod tests {
     use std::sync::{Mutex, OnceLock};
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn pr_codesign_choice_requires_an_explicit_valid_value() {
+        assert!(parse_pr_codesign_choice("yes").unwrap());
+        assert!(parse_pr_codesign_choice("YES").unwrap());
+        assert!(!parse_pr_codesign_choice("no").unwrap());
+        assert!(parse_pr_codesign_choice("").is_err());
+        assert!(parse_pr_codesign_choice("true").is_err());
+    }
+
+    #[cfg(target_os = "macos")]
     fn env_lock() -> std::sync::MutexGuard<'static, ()> {
         static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
@@ -2909,6 +3219,31 @@ mod tests {
                 std::env::remove_var(self.key);
             }
         }
+    }
+
+    #[test]
+    fn shell_quoted_path_uses_home_variable() {
+        let home = Path::new("/nonexistent-juliaup-test/u");
+        let quote = |p: &str, home| shell_quoted_path(Path::new(p), home).unwrap();
+        assert_eq!(
+            quote("/nonexistent-juliaup-test/u", Some(home)),
+            r#""${HOME}""#
+        );
+        assert_eq!(
+            quote("/nonexistent-juliaup-test/u/.juliaup/bin", Some(home)),
+            r#""${HOME}/.juliaup/bin""#
+        );
+        assert_eq!(
+            quote("/nonexistent-juliaup-test/u2/bin", Some(home)),
+            r#""/nonexistent-juliaup-test/u2/bin""#
+        );
+        assert_eq!(quote("/opt/a b/bin", Some(home)), r#""/opt/a b/bin""#);
+        assert_eq!(quote("/opt/bin", None), r#""/opt/bin""#);
+        assert_eq!(
+            quote("/nonexistent-juliaup-test/u/a$b/it's", Some(home)),
+            r#""${HOME}"'/a$b/it'\''s'"#
+        );
+        assert_eq!(quote("/opt/a\"b", None), r#"'/opt/a"b'"#);
     }
 
     #[test]
@@ -3135,7 +3470,7 @@ mod tests {
 
         let url = url::Url::parse(&format!("http://{}/julia.tar.gz", addr))?;
         let target_dir = tempfile::TempDir::new()?;
-        let (etag, used_dmg) = try_download_dmg_with_fallback(&url, target_dir.path())?;
+        let (etag, used_dmg) = try_download_dmg_with_fallback(&url, target_dir.path(), true)?;
 
         assert!(!used_dmg);
         assert_eq!(etag, "\"tar-etag\"");
@@ -3172,7 +3507,6 @@ mod tests {
         Ok(())
     }
 
-    // unpack_sans_parent is only compiled for non-freebsd targets
     #[cfg(not(target_os = "freebsd"))]
     /// Builds a minimal `.tar.gz` in memory with a single entry whose path is given
     /// as raw bytes, bypassing the `tar::Builder` safety checks so we can place
@@ -3222,7 +3556,13 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(not(target_os = "freebsd"))]
+    #[test]
+    fn unpack_rejects_invalid_archive() -> Result<()> {
+        let dst = tempfile::TempDir::new()?;
+        assert!(unpack_sans_parent(&b"not an archive"[..], dst.path(), 1).is_err());
+        Ok(())
+    }
+
     #[test]
     fn unpack_accepts_normal_paths() -> Result<()> {
         use flate2::write::GzEncoder;
@@ -3254,6 +3594,45 @@ mod tests {
         let dst = tempfile::TempDir::new()?;
         unpack_sans_parent(tarball.as_slice(), dst.path(), 1)?;
         assert!(dst.path().join("bin/julia").exists());
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "freebsd"))]
+    #[test]
+    fn unpack_invalid_gzip_tail_preserves_destination() -> Result<()> {
+        let tarball = make_tar_gz_with_raw_path(b"top/file");
+        let mut bad_crc = tarball.clone();
+        bad_crc[tarball.len() - 8] ^= 1;
+        let truncated = tarball[..tarball.len() - 4].to_vec();
+        for data in [bad_crc, truncated] {
+            let dst = tempfile::TempDir::new()?;
+            std::fs::write(dst.path().join("keep"), "old installation")?;
+            assert!(unpack_sans_parent(data.as_slice(), dst.path(), 1).is_err());
+            assert_eq!(std::fs::read(dst.path().join("keep"))?, b"old installation");
+            assert!(!dst.path().join("file").exists());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "freebsd"))]
+    #[test]
+    fn unpack_download_failure_after_tar_end_preserves_destination() -> Result<()> {
+        struct FailsAtEnd<'a>(&'a [u8]);
+        impl Read for FailsAtEnd<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0.is_empty() {
+                    return Err(std::io::Error::other("late download failure"));
+                }
+                self.0.read(buf)
+            }
+        }
+        let tarball = make_tar_gz_with_raw_path(b"top/file");
+        let dst = tempfile::TempDir::new()?;
+        std::fs::write(dst.path().join("keep"), "old installation")?;
+        let err = unpack_sans_parent(FailsAtEnd(&tarball), dst.path(), 1).unwrap_err();
+        assert!(err.to_string().contains("late download failure"));
+        assert!(dst.path().join("keep").exists());
+        assert!(!dst.path().join("file").exists());
         Ok(())
     }
 
@@ -3314,11 +3693,62 @@ mod tests {
     fn pr_head_sha_extracted_from_api_response() -> Result<()> {
         let body = r#"{"number": 12345, "head": {"ref": "some-branch", "sha": "0123456789ABCDEF0123456789abcdef01234567"}}"#;
         assert_eq!(
-            pr_head_sha_from_api_response(body)?,
+            pr_info_from_api_response(body)?.head_sha,
             "0123456789abcdef0123456789abcdef01234567"
         );
-        assert!(pr_head_sha_from_api_response("{}").is_err());
-        assert!(pr_head_sha_from_api_response("not json").is_err());
+        assert!(pr_info_from_api_response("{}").is_err());
+        assert!(pr_info_from_api_response("not json").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn pr_state_extracted_from_api_response() -> Result<()> {
+        let with = |extra: &str| {
+            format!(
+                r#"{{"head": {{"sha": "0123456789abcdef0123456789abcdef01234567"}}, {}}}"#,
+                extra
+            )
+        };
+
+        assert_eq!(
+            pr_info_from_api_response(&with(r#""state": "open", "merged": false"#))?.state,
+            PrState::Open
+        );
+        assert_eq!(
+            pr_info_from_api_response(&with(r#""state": "closed", "merged": true"#))?.state,
+            PrState::Merged
+        );
+        assert_eq!(
+            pr_info_from_api_response(&with(r#""state": "closed", "merged": false"#))?.state,
+            PrState::Closed
+        );
+        // The list endpoint has no `merged` field, only `merged_at`.
+        assert_eq!(
+            pr_info_from_api_response(&with(
+                r#""state": "closed", "merged_at": "2026-01-01T00:00:00Z""#
+            ))?
+            .state,
+            PrState::Merged
+        );
+        assert_eq!(
+            pr_info_from_api_response(&with(r#""state": "closed", "merged_at": null"#))?.state,
+            PrState::Closed
+        );
+        // A response without any state information is treated as still open.
+        assert_eq!(
+            pr_info_from_api_response(&with(r#""number": 12345"#))?.state,
+            PrState::Open
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pr_title_extracted_from_api_response() -> Result<()> {
+        let body = r#"{"number": 12345, "title": "Fix macOS PR installs"}"#;
+        assert_eq!(pr_title_from_api_response(body)?, "Fix macOS PR installs");
+        assert!(pr_title_from_api_response(r#"{"title": "  "}"#).is_err());
+        assert!(pr_title_from_api_response("{}").is_err());
+        assert!(pr_title_from_api_response("not json").is_err());
         Ok(())
     }
 }
