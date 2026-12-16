@@ -387,3 +387,18 @@ fn self_update_missing_tarball() {
 
     drop(server);
 }
+
+/// `juliaup self channel` without an argument reports `release`, the channel
+/// `self update` uses, when no channel was ever set (#1405).
+#[test]
+fn self_channel_defaults_to_release() {
+    let env = TestEnv::new();
+    let install = Install::setup();
+
+    let mut cmd = Command::new(&install.juliaup_exe);
+    env.apply_env(&mut cmd);
+    cmd.args(["self", "channel"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("currently on channel `release`"));
+}

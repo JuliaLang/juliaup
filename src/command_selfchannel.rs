@@ -23,10 +23,12 @@ pub fn run_command_selfchannel(
             })?;
         }
         None => {
+            // Unset means `release`, as in `self update`.
             let channel_name = config_file
                 .self_data
                 .juliaup_channel
-                .expect("juliaup_channel should not be empty.");
+                .as_deref()
+                .unwrap_or("release");
             println!("Your juliaup is currently on channel `{}`. Run `juliaup self channel -h` for help on how to set the juliaup channel.", channel_name);
         }
     }
