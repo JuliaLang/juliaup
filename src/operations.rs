@@ -1855,23 +1855,40 @@ fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
         )
     })?;
 
-    if symlink_path.exists() {
-        let prev_target = std::fs::read_link(symlink_path).with_context(|| {
+    // `exists()` follows the link and misses a dangling one.
+    let metadata = match std::fs::symlink_metadata(symlink_path) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!(
+                    "Failed to inspect existing symlink `{}`.",
+                    symlink_path.display()
+                )
+            })
+        }
+    };
+
+    // A linked channel's shim is a regular file with no target to report.
+    let prev_target = if metadata.file_type().is_symlink() {
+        std::fs::read_link(symlink_path).with_context(|| {
             format!(
                 "Failed to read existing symlink target at `{}`.",
                 symlink_path.display()
             )
-        })?;
-        std::fs::remove_file(symlink_path).with_context(|| {
-            format!(
-                "Failed to remove existing symlink `{}`.",
-                symlink_path.display()
-            )
-        })?;
-        return Ok(Some(prev_target));
-    }
+        })?
+    } else {
+        symlink_path.to_path_buf()
+    };
 
-    Ok(None)
+    std::fs::remove_file(symlink_path).with_context(|| {
+        format!(
+            "Failed to remove existing symlink `{}`.",
+            symlink_path.display()
+        )
+    })?;
+
+    Ok(Some(prev_target))
 }
 
 pub fn remove_symlink(symlink_name: &String) -> Result<()> {
@@ -3377,6 +3394,34 @@ mod tests {
 
         let link_target = std::fs::read_link(&symlink_path)?;
         assert_eq!(link_target, julia_bin);
+        Ok(())
+    }
+
+    // A channel update can delete the old link target (e.g. a renamed app
+    // bundle), leaving a dangling link that must still be replaced.
+    #[cfg(unix)]
+    #[test]
+    fn remove_symlink_removes_dangling_link() -> Result<()> {
+        let dir = tempfile::TempDir::new()?;
+        let target = dir.path().join("gone/bin/julia");
+        let symlink_path = dir.path().join("julia-nightly");
+        std::os::unix::fs::symlink(&target, &symlink_path)?;
+
+        assert_eq!(_remove_symlink(&symlink_path)?, Some(target));
+        assert!(std::fs::symlink_metadata(&symlink_path).is_err());
+        Ok(())
+    }
+
+    // Linked channels get a shell script shim, not a symlink.
+    #[cfg(unix)]
+    #[test]
+    fn remove_symlink_removes_shim_file() -> Result<()> {
+        let dir = tempfile::TempDir::new()?;
+        let shim_path = dir.path().join("julia-mylink");
+        std::fs::write(&shim_path, "#!/bin/sh\n")?;
+
+        assert_eq!(_remove_symlink(&shim_path)?, Some(shim_path.clone()));
+        assert!(std::fs::symlink_metadata(&shim_path).is_err());
         Ok(())
     }
 
