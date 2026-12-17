@@ -965,6 +965,21 @@ pub fn download_version_to_temp(
     Ok(temp_dir)
 }
 
+/// Whether the configuration records `fullversion` and its folder exists.
+///
+/// A recorded version whose folder is missing counts as not installed, so that
+/// it is downloaded again instead of a channel pointing at it.
+pub fn is_version_installed(
+    config_data: &JuliaupConfig,
+    fullversion: &str,
+    paths: &GlobalPaths,
+) -> bool {
+    config_data
+        .installed_versions
+        .get(fullversion)
+        .is_some_and(|version| paths.juliauphome.join(&version.path).exists())
+}
+
 /// Commits a version previously downloaded by [`download_version_to_temp`] into
 /// its final location and registers it in the configuration.
 ///
@@ -983,7 +998,7 @@ pub fn commit_version_install(
 
     // Another process may have installed this exact version while we were
     // downloading. In that case discard our download and reuse the existing one.
-    if config_data.installed_versions.contains_key(fullversion) {
+    if is_version_installed(config_data, fullversion, paths) {
         return Ok(());
     }
 
