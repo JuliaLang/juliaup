@@ -126,7 +126,7 @@ pub fn run_command_remove(args: &[String], paths: &GlobalPaths) -> Result<()> {
 
             if let Err(e) = std::fs::remove_dir_all(&path_to_delete) {
                 eprintln!(
-                    "WARNING: Failed to delete {display}: {e}. You can try to delete at a later point by running `juliaup gc`."
+                    "WARNING: Failed to delete {display}: {e}. `juliaup gc` deletes it once it has been unchanged for a day."
                 )
             }
         };
@@ -141,7 +141,7 @@ pub fn run_command_remove(args: &[String], paths: &GlobalPaths) -> Result<()> {
         ));
     }
 
-    garbage_collect_versions(false, &mut config_file.data, paths)?;
+    garbage_collect_versions(false, false, &mut config_file.data, paths)?;
 
     save_config_db(&mut config_file, paths).with_context(|| {
         format!(

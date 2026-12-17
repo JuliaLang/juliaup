@@ -35,8 +35,11 @@ use semver::Version;
 use std::os::unix::fs::PermissionsExt;
 
 use std::{
+    collections::HashSet,
+    ffi::OsString,
     io::{BufReader, Read, Seek, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 #[cfg(not(target_os = "freebsd"))]
 use tar::Archive;
@@ -1761,8 +1764,132 @@ pub fn install_non_db_version(
     Ok((channel_data, used_dmg))
 }
 
+/// Prefix of the folders juliaup creates in its home for installed versions, PR and nightly
+/// channels, and downloads in progress.
+const JULIA_FOLDER_PREFIX: &str = "julia-";
+
+/// Downloads and PR or nightly installs create their folder before they take the config
+/// lock, so gc removes an unused folder only once it has been unchanged for this long.
+const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Names of the entries of the juliaup home that hold an installed version, a PR or nightly
+/// channel, or the binary of a linked channel.
+fn folders_in_use(config_data: &JuliaupConfig, juliauphome: &Path) -> HashSet<OsString> {
+    let canonical_home = juliauphome
+        .canonicalize()
+        .unwrap_or_else(|_| juliauphome.to_path_buf());
+
+    let version_paths = config_data
+        .installed_versions
+        .values()
+        .map(|version| version.path.as_str());
+    let channel_paths =
+        config_data
+            .installed_channels
+            .values()
+            .filter_map(|channel| match channel {
+                JuliaupConfigChannel::DirectDownloadChannel { path, .. } => Some(path.as_str()),
+                JuliaupConfigChannel::LinkedChannel { command, .. } => Some(command.as_str()),
+                JuliaupConfigChannel::SystemChannel { .. }
+                | JuliaupConfigChannel::AliasChannel { .. } => None,
+            });
+
+    version_paths
+        .chain(channel_paths)
+        .filter_map(|path| {
+            // Config paths are relative to the juliaup home, linked commands absolute; `join`
+            // keeps an absolute path as it is. Canonicalizing follows a linked command's
+            // symlinks into the folder that holds its binary.
+            let path = juliauphome.join(path);
+            let (path, home) = match path.canonicalize() {
+                Ok(canonical) => (canonical, canonical_home.as_path()),
+                Err(_) => (path, juliauphome),
+            };
+            match path.strip_prefix(home).ok()?.components().next()? {
+                Component::Normal(name) => Some(name.to_os_string()),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Removes the `julia-*` folders of the juliaup home that no version or channel uses, such as
+/// those of removed PR channels and interrupted downloads. Returns how many it removed.
+fn remove_orphaned_folders(config_data: &JuliaupConfig, paths: &GlobalPaths) -> Result<usize> {
+    let in_use = folders_in_use(config_data, &paths.juliauphome);
+    let now = SystemTime::now();
+    let mut removed = 0;
+
+    let entries = std::fs::read_dir(&paths.juliauphome).with_context(|| {
+        format!(
+            "Failed to list the juliaup home folder `{}`.",
+            paths.juliauphome.display()
+        )
+    })?;
+
+    for entry in entries {
+        let entry = entry.with_context(|| {
+            format!(
+                "Failed to list the juliaup home folder `{}`.",
+                paths.juliauphome.display()
+            )
+        })?;
+
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with(JULIA_FOLDER_PREFIX) || in_use.contains(&name) {
+            continue;
+        }
+
+        // `file_type` does not follow symlinks, so a channel symlink is never mistaken for a
+        // folder.
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+
+        // A folder without a modification time, or with one in the future, counts as new.
+        let is_old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= ORPHAN_MIN_AGE);
+        if !is_old {
+            continue;
+        }
+
+        let path = entry.path();
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => {
+                removed += 1;
+                print_juliaup_style(
+                    "Tidyup",
+                    &format!("Removed unused folder {}", path.display()),
+                    JuliaupMessageType::Success,
+                );
+            }
+            Err(e) => print_juliaup_style(
+                "WARNING",
+                &format!(
+                    "Failed to delete {}: {}. \
+                    Make sure to close any julia still running from it.\n\
+                    `juliaup gc` deletes it once it has been unchanged for a day.",
+                    path.display(),
+                    e
+                ),
+                JuliaupMessageType::Warning,
+            ),
+        }
+    }
+
+    Ok(removed)
+}
+
+/// Removes installed versions that no channel uses. With `prune_linked`, also removes linked
+/// channels whose binary is gone; with `prune_orphans`, also the folders that no version or
+/// channel uses.
 pub fn garbage_collect_versions(
     prune_linked: bool,
+    prune_orphans: bool,
     config_data: &mut JuliaupConfig,
     paths: &GlobalPaths,
 ) -> Result<()> {
@@ -1800,21 +1927,13 @@ pub fn garbage_collect_versions(
         }
     }
 
-    if versions_to_uninstall.is_empty() {
+    for i in &versions_to_uninstall {
         print_juliaup_style(
             "Tidyup",
-            "No unused Julia installations to clean up.",
+            &format!("Removed Julia {}", i),
             JuliaupMessageType::Success,
         );
-    } else {
-        for i in versions_to_uninstall {
-            print_juliaup_style(
-                "Tidyup",
-                &format!("Removed Julia {}", i),
-                JuliaupMessageType::Success,
-            );
-            config_data.installed_versions.remove(&i);
-        }
+        config_data.installed_versions.remove(i);
     }
 
     if prune_linked {
@@ -1834,6 +1953,21 @@ pub fn garbage_collect_versions(
             remove_symlink(&format!("julia-{}", channel))?;
             config_data.installed_channels.remove(&channel);
         }
+    }
+
+    // Runs last, so that it sees the config without the versions and channels removed above.
+    let removed_folders = if prune_orphans {
+        remove_orphaned_folders(config_data, paths)?
+    } else {
+        0
+    };
+
+    if versions_to_uninstall.is_empty() && removed_folders == 0 {
+        print_juliaup_style(
+            "Tidyup",
+            "No unused Julia installations to clean up.",
+            JuliaupMessageType::Success,
+        );
     }
 
     Ok(())

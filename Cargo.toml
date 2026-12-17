@@ -98,6 +98,7 @@ winres = "0.1"
 [dev-dependencies]
 assert_cmd = "2"
 assert_fs = "1"
+filetime = "0.2"
 indoc = "2"
 predicates = "3"
 tiny_http = "0.12"
