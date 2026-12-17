@@ -84,6 +84,12 @@ pub enum Juliaup {
     #[clap(name = "_post-update", hide = true)]
     /// Run post-update tasks (called by the old binary after extracting the new one)
     PostUpdate {},
+    /// Open the offline Julia documentation in your browser
+    Docs {
+        /// Installed channel to open. Uses the default channel if omitted
+        #[arg(value_name = "CHANNEL")]
+        channel: Option<String>,
+    },
 
     /// Launch the graphical user interface
     Gui {},
