@@ -830,7 +830,7 @@ fn main() -> Result<std::process::ExitCode> {
             "Juliaup launcher",
             env!("CARGO_PKG_VERSION")
         )
-        .support("https://github.com/JuliaLang/juliaup"));
+        .support(juliaup::CRASH_REPORT_SUPPORT));
 
         let env = env_logger::Env::new()
             .filter("JULIAUP_LOG")
