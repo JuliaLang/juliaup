@@ -877,18 +877,6 @@ pub fn download_version_to_temp(
     version_db: &JuliaupVersionDB,
     paths: &GlobalPaths,
 ) -> Result<TempDir> {
-    std::fs::create_dir_all(&paths.juliauphome).with_context(|| {
-        format!(
-            "Failed to create juliaup home folder `{}`.",
-            paths.juliauphome.display()
-        )
-    })?;
-
-    let temp_dir = Builder::new()
-        .prefix("julia-temp-")
-        .tempdir_in(&paths.juliauphome)
-        .with_context(|| "Failed to create temporary directory for download.")?;
-
     // TODO At some point we could put this behind a conditional compile, we know
     // that we don't ship a bundled version for some platforms.
     let full_version_string_of_bundled_version = get_bundled_julia_version();
@@ -898,12 +886,55 @@ pub fn download_version_to_temp(
         .unwrap() // unwrap OK because we can't get a path that does not have a parent
         .join("BundledJulia");
 
-    if fullversion == full_version_string_of_bundled_version && path_of_bundled_version.exists() {
-        let mut options = fs_extra::dir::CopyOptions::new();
-        options.overwrite = true;
-        options.content_only = true;
-        fs_extra::dir::copy(path_of_bundled_version, temp_dir.path(), &options)?;
-    } else {
+    let bundled = (fullversion == full_version_string_of_bundled_version
+        && path_of_bundled_version.exists())
+    .then_some(path_of_bundled_version.as_path());
+
+    download_or_copy_version_to_temp(fullversion, bundled, version_db, paths)
+}
+
+/// Does the work of [`download_version_to_temp`], copying the folder `bundled`
+/// instead of downloading if given. MSIX builds ship one Julia version in a
+/// `BundledJulia` folder next to the executable.
+fn download_or_copy_version_to_temp(
+    fullversion: &str,
+    bundled: Option<&Path>,
+    version_db: &JuliaupVersionDB,
+    paths: &GlobalPaths,
+) -> Result<TempDir> {
+    std::fs::create_dir_all(&paths.juliauphome).with_context(|| {
+        format!(
+            "Failed to create juliaup home folder `{}`.",
+            paths.juliauphome.display()
+        )
+    })?;
+
+    let new_temp_dir = || {
+        Builder::new()
+            .prefix("julia-temp-")
+            .tempdir_in(&paths.juliauphome)
+            .with_context(|| "Failed to create temporary directory for download.")
+    };
+    let mut temp_dir = new_temp_dir()?;
+
+    // The bundled copy fails on some Windows Store installs (#939, #944), so
+    // download instead of giving up.
+    let copied_bundled = match bundled.map(|source| copy_bundled_julia(source, temp_dir.path())) {
+        Some(Ok(())) => true,
+        Some(Err(err)) => {
+            print_juliaup_style(
+                "Warning",
+                &format!("{err:#}. Downloading Julia {fullversion} instead."),
+                JuliaupMessageType::Warning,
+            );
+            // Dropping the old directory deletes the partial copy.
+            temp_dir = new_temp_dir()?;
+            false
+        }
+        None => false,
+    };
+
+    if !copied_bundled {
         let juliaupserver_base =
             get_juliaserver_base_url().with_context(|| "Failed to get Juliaup server base URL.")?;
 
@@ -963,6 +994,27 @@ pub fn download_version_to_temp(
     }
 
     Ok(temp_dir)
+}
+
+/// Copies the contents of the folder `source` into `target`.
+fn copy_bundled_julia(source: &Path, target: &Path) -> Result<()> {
+    let mut options = fs_extra::dir::CopyOptions::new();
+    options.overwrite = true;
+    options.content_only = true;
+    fs_extra::dir::copy(source, target, &options)
+        .map_err(|err| match err.kind {
+            // fs_extra's message for this kind hides the cause: "Io error. Look
+            // inside err_kind for more details."
+            fs_extra::error::ErrorKind::Io(io_err) => Error::new(io_err),
+            _ => Error::new(err),
+        })
+        .with_context(|| {
+            format!(
+                "Failed to copy the bundled Julia from `{}`",
+                source.display()
+            )
+        })?;
+    Ok(())
 }
 
 /// Commits a version previously downloaded by [`download_version_to_temp`] into
@@ -3749,6 +3801,108 @@ mod tests {
         assert!(pr_title_from_api_response(r#"{"title": "  "}"#).is_err());
         assert!(pr_title_from_api_response("{}").is_err());
         assert!(pr_title_from_api_response("not json").is_err());
+        Ok(())
+    }
+
+    fn test_paths(dir: &Path) -> GlobalPaths {
+        GlobalPaths {
+            juliauphome: dir.to_path_buf(),
+            juliaupconfig: dir.join("juliaup.json"),
+            lockfile: dir.join(".juliaup-lock"),
+            versiondb: dir.join("versiondb-test.json"),
+            nightliesdb: dir.join("nightlies-test.json"),
+            #[cfg(feature = "selfupdate")]
+            juliaupselfhome: dir.to_path_buf(),
+            #[cfg(feature = "selfupdate")]
+            juliaupselfconfig: dir.join("juliaupself.json"),
+            #[cfg(feature = "selfupdate")]
+            juliaupselfbin: dir.to_path_buf(),
+        }
+    }
+
+    fn empty_version_db() -> JuliaupVersionDB {
+        JuliaupVersionDB {
+            available_versions: Default::default(),
+            available_channels: Default::default(),
+            version: "1.0.0".to_string(),
+        }
+    }
+
+    /// Adds an entry to `dir` that fails to copy with an `io::Error` whose kind
+    /// fs_extra reports only as "Io error. Look inside err_kind for more
+    /// details.", the message of #939 and #944. Keep the result alive while
+    /// copying.
+    #[cfg(unix)]
+    fn add_uncopyable_entry(dir: &Path) -> std::io::Result<impl Sized> {
+        // A symlink to itself fails with ELOOP.
+        std::os::unix::fs::symlink("loop", dir.join("loop"))
+    }
+
+    #[cfg(windows)]
+    fn add_uncopyable_entry(dir: &Path) -> std::io::Result<impl Sized> {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        // Copying fails with ERROR_SHARING_VIOLATION while this handle is open.
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .share_mode(0)
+            .open(dir.join("locked"))
+    }
+
+    #[test]
+    fn bundled_julia_is_copied() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let bundled = tempfile::tempdir()?;
+        std::fs::create_dir(bundled.path().join("bin"))?;
+        std::fs::write(bundled.path().join("bin").join("julia"), "bundled")?;
+
+        let installed = download_or_copy_version_to_temp(
+            "1.2.3",
+            Some(bundled.path()),
+            &empty_version_db(),
+            &test_paths(home.path()),
+        )?;
+        let copied = std::fs::read_to_string(installed.path().join("bin").join("julia"))?;
+        assert_eq!(copied, "bundled");
+        Ok(())
+    }
+
+    #[test]
+    fn bundled_julia_copy_error_names_cause_and_source() -> Result<()> {
+        let bundled = tempfile::tempdir()?;
+        let _uncopyable = add_uncopyable_entry(bundled.path())?;
+        let target = tempfile::tempdir()?;
+
+        let err = copy_bundled_julia(bundled.path(), target.path()).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains("(os error "), "{message}");
+        assert!(
+            message.contains(&bundled.path().display().to_string()),
+            "{message}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failed_bundled_julia_copy_falls_back_to_download() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let bundled = tempfile::tempdir()?;
+        let _uncopyable = add_uncopyable_entry(bundled.path())?;
+
+        // With an empty version db, the download fails at its first step.
+        let err = download_or_copy_version_to_temp(
+            "1.2.3",
+            Some(bundled.path()),
+            &empty_version_db(),
+            &test_paths(home.path()),
+        )
+        .unwrap_err();
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("Failed to find download url in versions db for '1.2.3'"),
+            "{message}"
+        );
         Ok(())
     }
 }
