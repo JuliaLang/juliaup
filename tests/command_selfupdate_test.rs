@@ -388,8 +388,9 @@ fn self_update_missing_tarball() {
     drop(server);
 }
 
-/// `juliaup self channel` without an argument reports `release`, the channel
-/// `self update` uses, when no channel was ever set (#1405).
+/// Expect `release` from `juliaup self channel` when the self config names no
+/// channel, because `self update` uses `release` then (#1405). The self config
+/// from `Install::setup` names none.
 #[test]
 fn self_channel_defaults_to_release() {
     let env = TestEnv::new();

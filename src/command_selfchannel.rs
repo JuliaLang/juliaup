@@ -23,7 +23,8 @@ pub fn run_command_selfchannel(
             })?;
         }
         None => {
-            // Unset means `release`, as in `self update`.
+            // Report `release` for an unset channel, because `self update`
+            // uses `release` then.
             let channel_name = config_file
                 .self_data
                 .juliaup_channel
