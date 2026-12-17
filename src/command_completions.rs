@@ -227,7 +227,7 @@ compdef _juliaup_with_channels juliaup
             script
                 + r#"
 # Succeeds if the token being completed names an installed channel or, with
-# the argument `link`, is the target of `juliaup link`.
+# the argument `link`, is a +CHANNEL target of `juliaup link`.
 function __fish_juliaup_channel_arg
     set -l tokens (commandline -opc)
     set -e tokens[1]
@@ -246,6 +246,7 @@ function __fish_juliaup_channel_arg
 
     if test "$argv[1]" = link
         test (count $args) -eq 2; and test "$args[1]" = link
+        and string match -q -- '+*' (commandline -ct)
         return $status
     end
     switch "$args"
