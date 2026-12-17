@@ -23,7 +23,7 @@ Entering just `julia` uses the default channel set via `juliaup default`."
 pub enum Juliaup {
     /// Set the default Julia version
     Default { channel: String },
-    /// Add one or more Julia versions or channels to your system. Access via `julia +{channel}` e.g. `julia +1.6`
+    /// Add Julia versions or channels: `juliaup add 1.12 lts`, then run `julia +1.12`
     Add {
         #[clap(required = true)]
         channels: Vec<String>,

@@ -79,6 +79,22 @@ pub fn run_command_add(channel: &str, paths: &GlobalPaths) -> Result<()> {
 pub fn run_command_add_channels(channels: &[String], paths: &GlobalPaths) -> Result<()> {
     let mut names = Vec::new();
     for channel in channels {
+        // Catch launcher syntax (`+1.12`, `julia +1.12`): `+` selects a channel
+        // when starting Julia, but `add` takes the bare name.
+        if let Some(bare) = channel
+            .split_whitespace()
+            .last()
+            .filter(|arg| arg.starts_with('+'))
+            .map(|arg| arg.trim_start_matches('+'))
+            .filter(|bare| !bare.is_empty())
+        {
+            bail!(
+                "'{}' is not a valid channel name. Drop the `+`: `juliaup add {}`, then `julia +{}`.",
+                channel,
+                bare,
+                bare
+            );
+        }
         names.push(ChannelName::parse(channel)?);
     }
 
