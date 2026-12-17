@@ -815,7 +815,8 @@ mod tests {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
-    // Shared installs need other users to read the config (#1438).
+    // Compare with a file made by `File::create`, because a new config must
+    // get the mode any new file gets, not 0600 (#1438).
     #[cfg(unix)]
     #[test]
     fn initial_config_gets_default_file_mode() {
@@ -828,8 +829,8 @@ mod tests {
         assert_eq!(mode_of(&paths.juliaupconfig), mode_of(&probe));
     }
 
-    // 0o664 is not reachable from 0o666 under the usual umask 0o022, so this
-    // also checks that the mode is copied, not recomputed.
+    // Use 0o664 because the usual umask 0o022 cannot produce it from 0o666, so
+    // the test fails if the mode is recomputed instead of copied.
     #[cfg(unix)]
     #[test]
     fn save_keeps_mode_of_existing_config() {
