@@ -387,3 +387,54 @@ fn self_update_missing_tarball() {
 
     drop(server);
 }
+
+/// `--path ./juliaup` is relative to the working directory, but the `julia`
+/// symlink and the PATH entry must work from any directory (#1216).
+#[cfg(feature = "binjuliainstaller")]
+#[test]
+fn installer_makes_relative_path_absolute() {
+    let env = TestEnv::new();
+    let cwd = assert_fs::TempDir::new().unwrap();
+    // The installer sees the working directory with symlinks resolved, e.g.
+    // /private/var for /var on macOS.
+    let bin = std::fs::canonicalize(cwd.path())
+        .unwrap()
+        .join("juliaup")
+        .join("bin");
+
+    // The installer edits only existing startup files (and .zshrc on macOS).
+    let bashrc = env.home_path().join(".bashrc");
+    std::fs::write(&bashrc, "").unwrap();
+
+    let bundled_db_version = juliaup::get_bundled_dbversion().unwrap().to_string();
+    let tarball = build_juliaup_tarball(&cargo_bin("juliaup"), &cargo_bin("julia"));
+    let server = MockServer::start(bundled_db_version, String::new(), Some(tarball));
+
+    // The unknown default channel stops the installer after it made the
+    // symlink and edited the startup files, before it downloads Julia. The
+    // short PATH hides an installed juliaup, which would end the installer early.
+    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("juliainstaller");
+    env.apply_env(&mut cmd);
+    cmd.env("JULIAUP_SERVER", &server.base_url)
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir(cwd.path())
+        .args(["-y", "--path", "./juliaup", "--add-to-path", "yes"])
+        .args(["--default-channel", "nonexistent"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "'nonexistent' is not a valid Julia version or channel name.",
+        ));
+
+    assert_eq!(
+        std::fs::read_link(bin.join("julia")).unwrap(),
+        bin.join("julialauncher")
+    );
+    let bashrc = std::fs::read_to_string(&bashrc).unwrap();
+    assert!(
+        bashrc.contains(bin.to_str().unwrap()),
+        "PATH entry in .bashrc is not absolute:\n{bashrc}"
+    );
+
+    drop(server);
+}
