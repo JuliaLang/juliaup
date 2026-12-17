@@ -499,8 +499,26 @@ downloader() {
     local _err
     local _status
     local _retry
+    local _curl_path
     if check_cmd curl; then
         _dld=curl
+
+        # Snap confinement stops curl from writing to the mktemp directory:
+        # https://github.com/boukendesho/curl-snap/issues/1
+        _curl_path="$(command -v curl)"
+        case "$_curl_path" in
+            */snap/*)
+                if check_cmd wget; then
+                    _dld=wget
+                else
+                    say "curl installed as a snap ($_curl_path) cannot write the download." >&2
+                    say "Replace it with the system package:" >&2
+                    say "    sudo snap remove curl" >&2
+                    say "    sudo apt install curl" >&2
+                    exit 1
+                fi
+                ;;
+        esac
     elif check_cmd wget; then
         _dld=wget
     else

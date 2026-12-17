@@ -341,6 +341,17 @@ jobs:
     - name: Test self update
       run: cargo test --features selfupdate,binjulialauncher --test command_selfupdate_test
 
+  test-install-script:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest]
+    steps:
+    - uses: actions/checkout@v7
+    - name: Test juliaup-init.sh
+      run: sh deploy/shellscript/test-juliaup-init.sh
+
   test-juliaupgui:
     runs-on: ${{ matrix.runner }}
     strategy:
