@@ -52,7 +52,7 @@ indicatif = "0.18"
 console = "0.16"
 ctrlc = "3"
 url = "2"
-cli-table = "0.5"
+cli-table = "0.6"
 itertools = "0.15"
 cluFlock = "1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -72,8 +72,8 @@ toml = "1.1"
 retry = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-future = "0.3"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Threading", "Services_Store", "Foundation", "Foundation_Collections", "Web_Http", "Web_Http_Headers", "Storage_Streams", "Management_Deployment"] }
+windows-future = "0.101"
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Threading", "Services_Store", "Foundation", "Foundation_Collections", "Web_Http", "Web_Http_Headers", "Storage_Streams", "Management_Deployment"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "socks"] }
@@ -82,7 +82,7 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking", 
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "socks"] }
 
 [target.'cfg(not(windows))'.dependencies]
-nix = { version = "0.31", features = ["process"] }
+nix = { version = "0.32", features = ["process"] }
 
 [build-dependencies]
 anyhow = "1"
@@ -90,7 +90,7 @@ itertools = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
-built = "0.8"
+built = "0.9"
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"

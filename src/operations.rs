@@ -586,7 +586,7 @@ fn download_extract_archive(
         .Headers()
         .ok()
         .and_then(|headers| headers.Lookup(&HSTRING::from("etag")).ok())
-        .map(|etag| etag.to_string())
+        .map(|etag| etag.to_string_lossy())
         .unwrap_or_default();
 
     validate_artifact_etag(&last_modified, url, require_etag)?;
@@ -738,7 +738,7 @@ pub fn download_juliaup_version(url: &str) -> Result<Version> {
     let response = async_op
         .join()
         .with_context(|| "Failed on http_client.GetStringAsync.get")?
-        .to_string();
+        .to_string_lossy();
 
     let trimmed_response = response.trim();
 
@@ -764,7 +764,7 @@ pub fn download_versiondb(url: &str, path: &Path) -> Result<()> {
         .with_context(|| "Failed to download version db step 1.")?
         .join()
         .with_context(|| "Failed to download version db step 2.")?
-        .to_string();
+        .to_string_lossy();
 
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -1457,7 +1457,7 @@ fn github_pr_api_response(pr_number: u64) -> Result<String> {
         .with_context(|| "Failed to read http response.")?
         .join()
         .with_context(|| "Failed to read http response.")?
-        .to_string();
+        .to_string_lossy();
 
     Ok(body)
 }
@@ -2955,7 +2955,7 @@ fn download_direct_download_etags(
                             .Headers()
                             .ok()
                             .and_then(|headers| headers.Lookup(&HSTRING::from("ETag")).ok())
-                            .map(|s| s.to_string());
+                            .map(|s| s.to_string_lossy());
 
                         Ok::<Option<(String, String)>, anyhow::Error>(etag.map(|etag| (url, etag)))
                     } else {
