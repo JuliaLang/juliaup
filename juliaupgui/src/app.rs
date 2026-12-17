@@ -804,9 +804,7 @@ impl eframe::App for App {
 fn accessible_button_name(response: egui::Response, label: impl Into<String>) -> egui::Response {
     let enabled = response.enabled();
     let label = label.into();
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label.clone())
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.clone()));
     response
 }
 
@@ -852,7 +850,7 @@ fn tab_installed(app: &mut App, ui: &mut egui::Ui) {
                 && app.state.as_ref().is_some_and(|s| s.installed.len() > 5)
             {
                 let anchor = tiles_resp.rect.left_center() - egui::Vec2::new(6.0, 0.0);
-                egui::Area::new(egui::Id::new("list_tip_bubble"))
+                egui::Area::new(egui::Id::unique("list_tip_bubble"))
                     .fixed_pos(anchor)
                     .constrain(true)
                     .pivot(egui::Align2::RIGHT_CENTER)
@@ -942,7 +940,7 @@ fn tab_installed_tiles(app: &mut App, ui: &mut egui::Ui, state: &AppState) {
 
                         // Allocate a fixed rect for hit-testing the whole tile
                         let tile_outer = egui::vec2(TILE_W + MARGIN * 2.0, TILE_H + MARGIN * 2.0);
-                        let tile_id = ui.id().with(("tile", i));
+                        let tile_id = ui.scope_id().with(("tile", i));
                         let tile_rect = ui.allocate_space(tile_outer).1;
                         let tile_resp = ui.interact(tile_rect, tile_id, egui::Sense::hover());
                         let hovered = tile_resp.hovered();
@@ -1139,15 +1137,11 @@ fn tab_installed_tiles(app: &mut App, ui: &mut egui::Ui, state: &AppState) {
                     } else {
                         // "Add another channel" tile
                         let add_outer = egui::vec2(TILE_W + MARGIN * 2.0, TILE_H + MARGIN * 2.0);
-                        let add_id = ui.id().with("add_tile");
+                        let add_id = ui.scope_id().with("add_tile");
                         let add_rect = ui.allocate_space(add_outer).1;
                         let add_resp = ui.interact(add_rect, add_id, egui::Sense::click());
                         add_resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
-                                true,
-                                "Add Julia channel",
-                            )
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, "Add Julia channel")
                         });
                         let add_hov = add_resp.hovered();
                         let add_focused = add_resp.has_focus();
@@ -1625,7 +1619,7 @@ fn tab_available(app: &mut App, ui: &mut egui::Ui) {
                                 );
                                 response.widget_info(|| {
                                     egui::WidgetInfo::labeled(
-                                        egui::WidgetType::Button,
+                                        egui::Role::Button,
                                         true,
                                         format!("{action} versions for {}", row.channel),
                                     )
@@ -3210,7 +3204,7 @@ fn paint_splash(ctx: &egui::Context, t: f32, _logo_rect: Option<egui::Rect>) {
     let screen = ctx.viewport_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("splash"),
+        egui::Id::unique("splash"),
     ));
 
     let hold_dur = 0.3;
