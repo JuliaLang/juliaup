@@ -18,18 +18,31 @@ image = "ghcr.io/cross-rs/aarch64-unknown-linux-gnu:edge"
 [target.aarch64-unknown-linux-musl]
 image = "ghcr.io/cross-rs/aarch64-unknown-linux-musl:edge"
 
+[target.riscv64gc-unknown-linux-gnu]
+image = "ghcr.io/cross-rs/riscv64gc-unknown-linux-gnu:edge"
+
+[target.riscv64gc-unknown-linux-musl]
+image = "ghcr.io/cross-rs/riscv64gc-unknown-linux-musl:edge"
+
 # x86_64-linux-gnu is a native build (HOST == target), so aws-lc-sys runs its cc
 # builder memcmp self-check, which panics with the newer GCC in the :edge image
 # (gcc bug 95189). Force aws-lc-sys to use its CMake builder instead, which skips
 # that check: install cmake and pass AWS_LC_SYS_CMAKE_BUILDER=1 into the container.
+# juliaupgui is not built through cross: the :edge images are Ubuntu 24.04, so
+# their binaries need glibc 2.39. See .github/actions/build-juliaupgui-linux.
 [target.x86_64-unknown-linux-gnu]
 image = "ghcr.io/cross-rs/x86_64-unknown-linux-gnu:edge"
-pre-build = ["apt-get update && apt-get install --assume-yes cmake"]
+pre-build = [
+    "apt-get update && apt-get install --assume-yes cmake"
+]
 
 [target.x86_64-unknown-linux-gnu.env]
 passthrough = ["AWS_LC_SYS_CMAKE_BUILDER"]
 
 # FreeBSD is cross-compiled (HOST != target), so aws-lc-sys skips the memcmp
-# self-check; only the newer glibc from :edge is needed here.
+# self-check; only the newer glibc from :edge is needed here. No X11/OpenGL
+# pre-build packages: apt would install them for Linux, not into the FreeBSD
+# sysroot, which carries base only. juliaupgui is therefore built and tested
+# inside a real FreeBSD VM (see the workflows) rather than through cross.
 [target.x86_64-unknown-freebsd]
 image = "ghcr.io/cross-rs/x86_64-unknown-freebsd:edge"

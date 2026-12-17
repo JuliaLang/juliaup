@@ -120,9 +120,9 @@ fn is_juliaup_installed() -> bool {
 #[clap(name = "Juliainstaller", version)]
 /// The Julia Installer
 struct Juliainstaller {
-    /// Default channel
-    #[clap(long, default_value = "release")]
-    default_channel: String,
+    /// Default channel [default: release, or nightly on platforms without a Julia release]
+    #[clap(long)]
+    default_channel: Option<String>,
     /// Juliaup channel
     #[clap(long, value_enum, default_value = "release")]
     juliaup_channel: JuliaupChannel,
@@ -132,15 +132,27 @@ struct Juliainstaller {
     /// Specify alternate path for Juliaup
     #[clap(short = 'p', long = "path")]
     alternate_path: Option<String>,
-    /// Control adding the Juliaup dir to the PATH
-    /// Use Option<bool> and default_value="yes" to force --add-to-path=[yes|no|0|1] instead of flag
-    #[clap(long = "add-to-path", value_parser = BoolishValueParser::new(), default_value = "yes")]
+    /// Add the Juliaup bin directory to PATH startup files
+    #[clap(
+        long = "add-to-path",
+        value_parser = BoolishValueParser::new(),
+        default_value = "yes",
+        value_name = "yes|no|0|1"
+    )]
     add_to_path: Option<bool>,
-    /// Manually specify the background self-update interval
-    #[clap(long = "background-selfupdate", default_value_t = 0)]
+    /// Check for Juliaup self-updates in the background every MINUTES minutes
+    #[clap(
+        long = "background-selfupdate",
+        default_value_t = 0,
+        value_name = "MINUTES"
+    )]
     background_selfupdate_interval: i64,
-    /// Manually specify the statup self-update interval
-    #[clap(long = "startup-selfupdate", default_value_t = 1440)]
+    /// Check for Juliaup self-updates when Julia starts every MINUTES minutes
+    #[clap(
+        long = "startup-selfupdate",
+        default_value_t = 1440,
+        value_name = "MINUTES"
+    )]
     startup_selfupdate_interval: i64,
 }
 
@@ -229,7 +241,9 @@ pub fn main() -> Result<()> {
         config_file::JuliaupSelfConfig,
         get_juliaup_target, get_own_version,
         global_paths::get_paths,
-        operations::{download_extract_sans_parent, find_shell_scripts_to_be_modified},
+        operations::{
+            choose_default_channel, download_extract_sans_parent, find_shell_scripts_to_be_modified,
+        },
         utils::get_juliaserver_base_url,
     };
     use std::io::Seek;
@@ -549,12 +563,8 @@ pub fn main() -> Result<()> {
     run_command_selfchannel(Some(args.juliaup_channel), &paths)
         .with_context(|| "Failed to set juliaup update channel.")?;
 
-    run_command_add(&args.default_channel, &paths)
-        .with_context(|| "Failed to run `run_command_add`.")?;
-
-    run_command_default(&args.default_channel, &paths)
-        .with_context(|| "Failed to run `run_command_default`.")?;
-
+    // Before adding the default channel, so that a failure there still
+    // leaves a working `julia` once a channel is added by hand.
     let symlink_path = juliaupselfexecfolder.join("julia");
 
     std::os::unix::fs::symlink(juliaupselfexecfolder.join("julialauncher"), &symlink_path)
@@ -564,6 +574,17 @@ pub fn main() -> Result<()> {
                 symlink_path.to_string_lossy()
             )
         })?;
+
+    let default_channel = match args.default_channel {
+        Some(channel) => channel,
+        None => choose_default_channel(&paths)?.to_string(),
+    };
+
+    run_command_add(&default_channel, &paths)
+        .with_context(|| "Failed to run `run_command_add`.")?;
+
+    run_command_default(&default_channel, &paths)
+        .with_context(|| "Failed to run `run_command_default`.")?;
 
     println!("Julia was successfully installed on your system.");
 
