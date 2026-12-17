@@ -1839,6 +1839,10 @@ pub fn garbage_collect_versions(
     Ok(())
 }
 
+/// Removes the entry that `create_symlink` put at `symlink_path` and returns
+/// what it pointed to, or `None` if there was no entry. For a linked channel
+/// the entry is a shell script shim instead of a symlink, and the shim's own
+/// path is returned.
 fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
     let parent = symlink_path.parent().ok_or_else(|| {
         anyhow!(
@@ -1855,7 +1859,8 @@ fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
         )
     })?;
 
-    // `exists()` follows the link and misses a dangling one.
+    // Inspect the link itself rather than its target, because a link whose
+    // target was deleted must still be removed before it can be recreated.
     let metadata = match std::fs::symlink_metadata(symlink_path) {
         Ok(metadata) => metadata,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1869,7 +1874,8 @@ fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
         }
     };
 
-    // A linked channel's shim is a regular file with no target to report.
+    // Call `read_link` only on a symlink, because it fails on a shim, which is
+    // a regular file.
     let prev_target = if metadata.file_type().is_symlink() {
         std::fs::read_link(symlink_path).with_context(|| {
             format!(
@@ -3397,8 +3403,8 @@ mod tests {
         Ok(())
     }
 
-    // A channel update can delete the old link target (e.g. a renamed app
-    // bundle), leaving a dangling link that must still be replaced.
+    // Point the link at a missing path, because a nightly update renames the
+    // app bundle that the old link points to (#1655).
     #[cfg(unix)]
     #[test]
     fn remove_symlink_removes_dangling_link() -> Result<()> {
@@ -3412,7 +3418,8 @@ mod tests {
         Ok(())
     }
 
-    // Linked channels get a shell script shim, not a symlink.
+    // Use a regular file, because linked channels get a shell script shim
+    // instead of a symlink (see `create_linked_channel_shim`).
     #[cfg(unix)]
     #[test]
     fn remove_symlink_removes_shim_file() -> Result<()> {
