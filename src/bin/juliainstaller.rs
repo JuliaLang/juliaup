@@ -552,12 +552,16 @@ pub fn main() -> Result<()> {
     .with_context(|| "Failed to configure background self-update interval.")?;
     run_command_config_startupselfupdate(Some(install_choices.startupselfupdate), true, &paths)
         .with_context(|| "Failed to configure startup self-update interval.")?;
-    if install_choices.modifypath {
+    // A shell startup file that cannot be updated fails the installer, but only once
+    // everything else is installed.
+    let modifypath_result = if install_choices.modifypath {
         // We only run this if true so that we don't try to touch the various shell scripts at all
         // if this is not selected.
         run_command_config_modifypath(Some(install_choices.modifypath), true, &paths)
-            .with_context(|| "Failed to configure PATH modification setting.")?;
-    }
+            .with_context(|| "Failed to configure PATH modification setting.")
+    } else {
+        Ok(())
+    };
     run_command_config_symlinks(Some(install_choices.symlinks), true, &paths)
         .with_context(|| "Failed to configure channel symlinks setting.")?;
     run_command_selfchannel(Some(args.juliaup_channel), &paths)
@@ -603,7 +607,7 @@ pub fn main() -> Result<()> {
         println!();
     }
 
-    Ok(())
+    modifypath_result
 }
 
 #[cfg(not(feature = "selfupdate"))]

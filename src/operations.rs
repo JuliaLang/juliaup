@@ -2490,28 +2490,29 @@ pub fn add_binfolder_to_path_in_shell_scripts(bin_path: &Path, juliauphome: &Pat
     let paths = find_shell_scripts_to_be_modified(true)?;
     modify_each_shell_script(&paths, |p| {
         add_path_to_specific_file(bin_path, juliauphome, p)
-    });
-    Ok(())
+    })
 }
 
 pub fn remove_binfolder_from_path_in_shell_scripts() -> Result<()> {
     let paths = find_shell_scripts_to_be_modified(false)?;
-    modify_each_shell_script(&paths, remove_path_from_specific_file);
-    Ok(())
+    modify_each_shell_script(&paths, remove_path_from_specific_file)
 }
 
-/// Applies `modify` to each file. Failures are warnings, so that one broken rc file does
-/// not abort the installer or uninstaller halfway.
-fn modify_each_shell_script(paths: &[PathBuf], modify: impl Fn(&Path) -> Result<()>) {
-    for p in paths {
-        if let Err(e) = modify(p) {
-            print_juliaup_style(
-                "Warning",
-                &format!("Could not update {}: {}", p.display(), e.root_cause()),
-                JuliaupMessageType::Warning,
-            );
-        }
+/// Applies `modify` to each file. One broken rc file does not stop the others from being
+/// updated; the failures are reported together afterwards.
+fn modify_each_shell_script(paths: &[PathBuf], modify: impl Fn(&Path) -> Result<()>) -> Result<()> {
+    let failures: Vec<String> = paths
+        .iter()
+        .filter_map(|p| {
+            let e = modify(p).err()?;
+            Some(format!("{} ({})", p.display(), e.root_cause()))
+        })
+        .collect();
+
+    if !failures.is_empty() {
+        bail!("Could not update {}", failures.join(", "));
     }
+    Ok(())
 }
 
 /// Re-generate the juliaup init block in any shell rc files that already contain it.
@@ -3383,19 +3384,23 @@ mod tests {
     }
 
     /// Adds and removes the juliaup block in `broken` and in a healthy rc file after it,
-    /// and checks that the healthy file is still updated.
+    /// and checks that the healthy file is still updated and the error names `broken`.
     fn assert_healthy_rc_file_updated_after(broken: &Path) {
         let dir = broken.parent().unwrap();
         let healthy = dir.join(".zshrc");
         std::fs::write(&healthy, "# user content\n").unwrap();
         let paths = [broken.to_path_buf(), healthy.clone()];
+        let broken_name = broken.display().to_string();
 
-        modify_each_shell_script(&paths, |p| {
+        let err = modify_each_shell_script(&paths, |p| {
             add_path_to_specific_file(&dir.join("bin"), dir, p)
-        });
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains(&broken_name), "{err}");
         assert!(std::fs::read(&healthy).unwrap().find(S_MARKER).is_some());
 
-        modify_each_shell_script(&paths, remove_path_from_specific_file);
+        let err = modify_each_shell_script(&paths, remove_path_from_specific_file).unwrap_err();
+        assert!(err.to_string().contains(&broken_name), "{err}");
         assert!(std::fs::read(&healthy).unwrap().find(S_MARKER).is_none());
     }
 
