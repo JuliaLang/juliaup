@@ -150,6 +150,11 @@ Here are some of the things you can do with `juliaup`:
 - `juliaup gui` opens the [Juliaup GUI](#juliaup-gui).
 - `juliaup` shows you what other commands are available.
 
+A channel is a name that juliaup resolves to a Julia version.
+`juliaup update` moves channels such as `release`, `lts`, `1.11` and `nightly` to newer versions as they come out; a full version such as `1.11.5` is a channel that never moves.
+Several channels can share one installed version: `juliaup list` and `juliaup status` show one row per channel, so a version can appear several times, and `juliaup add` downloads nothing for a channel whose version is already installed.
+`julia +<channel>` starts the version a channel points to.
+
 The available system provided channels are:
 
 - `release`: always points to the latest stable version.
