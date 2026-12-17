@@ -273,6 +273,12 @@
         "1.10.11+0.x86.w64.mingw32": {
             "UrlPath": "bin/winnt/x86/1.10/julia-1.10.11-win32.tar.gz"
         },
+        "1.10.12+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.10/julia-1.10.12-win32.tar.gz"
+        },
+        "1.10.13+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.10/julia-1.10.13-win32.tar.gz"
+        },
         "1.11.0-alpha1+0.x86.w64.mingw32": {
             "UrlPath": "bin/winnt/x86/1.11/julia-1.11.0-alpha1-win32.tar.gz"
         },
@@ -369,6 +375,9 @@
         "1.12.6+0.x86.w64.mingw32": {
             "UrlPath": "bin/winnt/x86/1.12/julia-1.12.6-win32.tar.gz"
         },
+        "1.12.7+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.12/julia-1.12.7-win32.tar.gz"
+        },
         "1.13.0-alpha2+0.x86.w64.mingw32": {
             "UrlPath": "bin/winnt/x86/1.13/julia-1.13.0-alpha2-win32.tar.gz"
         },
@@ -380,6 +389,36 @@
         },
         "1.13.0-beta3+0.x86.w64.mingw32": {
             "UrlPath": "bin/winnt/x86/1.13/julia-1.13.0-beta3-win32.tar.gz"
+        },
+        "1.13.0-rc1+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.0-rc1-win32.tar.gz"
+        },
+        "1.13.0-rc2+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.0-rc2-win32.tar.gz"
+        },
+        "1.13.0-rc3+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.0-rc3-win32.tar.gz"
+        },
+        "1.13.0-rc4+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.0-rc4-win32.tar.gz"
+        },
+        "1.13.0+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.0-win32.tar.gz"
+        },
+        "1.13.1+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.1-win32.tar.gz"
+        },
+        "1.13.2+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.2-win32.tar.gz"
+        },
+        "1.13.3+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.3-win32.tar.gz"
+        },
+        "1.14.0-alpha1+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.14/julia-1.14.0-alpha1-win32.tar.gz"
+        },
+        "1.14.0-alpha2+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.14/julia-1.14.0-alpha2-win32.tar.gz"
         }
     },
     "AvailableChannels": {
@@ -402,7 +441,7 @@
             "Version": "0.7.0+0.x86.w64.mingw32"
         },
         "1": {
-            "Version": "1.12.6+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
         },
         "1.0": {
             "Version": "1.0.5+0.x86.w64.mingw32"
@@ -462,7 +501,7 @@
             "Version": "1.1.1+0.x86.w64.mingw32"
         },
         "1.10": {
-            "Version": "1.10.11+0.x86.w64.mingw32"
+            "Version": "1.10.13+0.x86.w64.mingw32"
         },
         "1.10.0": {
             "Version": "1.10.0+0.x86.w64.mingw32"
@@ -527,6 +566,18 @@
         "1.10.11~x86": {
             "Version": "1.10.11+0.x86.w64.mingw32"
         },
+        "1.10.12": {
+            "Version": "1.10.12+0.x86.w64.mingw32"
+        },
+        "1.10.12~x86": {
+            "Version": "1.10.12+0.x86.w64.mingw32"
+        },
+        "1.10.13": {
+            "Version": "1.10.13+0.x86.w64.mingw32"
+        },
+        "1.10.13~x86": {
+            "Version": "1.10.13+0.x86.w64.mingw32"
+        },
         "1.10.1~x86": {
             "Version": "1.10.1+0.x86.w64.mingw32"
         },
@@ -579,7 +630,7 @@
             "Version": "1.10.9+0.x86.w64.mingw32"
         },
         "1.10~x86": {
-            "Version": "1.10.11+0.x86.w64.mingw32"
+            "Version": "1.10.13+0.x86.w64.mingw32"
         },
         "1.11": {
             "Version": "1.11.9+0.x86.w64.mingw32"
@@ -696,7 +747,7 @@
             "Version": "1.11.9+0.x86.w64.mingw32"
         },
         "1.12": {
-            "Version": "1.12.6+0.x86.w64.mingw32"
+            "Version": "1.12.7+0.x86.w64.mingw32"
         },
         "1.12.0": {
             "Version": "1.12.0+0.x86.w64.mingw32"
@@ -782,11 +833,20 @@
         "1.12.6~x86": {
             "Version": "1.12.6+0.x86.w64.mingw32"
         },
+        "1.12.7": {
+            "Version": "1.12.7+0.x86.w64.mingw32"
+        },
+        "1.12.7~x86": {
+            "Version": "1.12.7+0.x86.w64.mingw32"
+        },
         "1.12~x86": {
-            "Version": "1.12.6+0.x86.w64.mingw32"
+            "Version": "1.12.7+0.x86.w64.mingw32"
         },
         "1.13": {
-            "Version": "1.13.0-beta3+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
+        },
+        "1.13.0": {
+            "Version": "1.13.0+0.x86.w64.mingw32"
         },
         "1.13.0-alpha2": {
             "Version": "1.13.0-alpha2+0.x86.w64.mingw32"
@@ -812,8 +872,71 @@
         "1.13.0-beta3~x86": {
             "Version": "1.13.0-beta3+0.x86.w64.mingw32"
         },
+        "1.13.0-rc1": {
+            "Version": "1.13.0-rc1+0.x86.w64.mingw32"
+        },
+        "1.13.0-rc1~x86": {
+            "Version": "1.13.0-rc1+0.x86.w64.mingw32"
+        },
+        "1.13.0-rc2": {
+            "Version": "1.13.0-rc2+0.x86.w64.mingw32"
+        },
+        "1.13.0-rc2~x86": {
+            "Version": "1.13.0-rc2+0.x86.w64.mingw32"
+        },
+        "1.13.0-rc3": {
+            "Version": "1.13.0-rc3+0.x86.w64.mingw32"
+        },
+        "1.13.0-rc3~x86": {
+            "Version": "1.13.0-rc3+0.x86.w64.mingw32"
+        },
+        "1.13.0-rc4": {
+            "Version": "1.13.0-rc4+0.x86.w64.mingw32"
+        },
+        "1.13.0-rc4~x86": {
+            "Version": "1.13.0-rc4+0.x86.w64.mingw32"
+        },
+        "1.13.0~x86": {
+            "Version": "1.13.0+0.x86.w64.mingw32"
+        },
+        "1.13.1": {
+            "Version": "1.13.1+0.x86.w64.mingw32"
+        },
+        "1.13.1~x86": {
+            "Version": "1.13.1+0.x86.w64.mingw32"
+        },
+        "1.13.2": {
+            "Version": "1.13.2+0.x86.w64.mingw32"
+        },
+        "1.13.2~x86": {
+            "Version": "1.13.2+0.x86.w64.mingw32"
+        },
+        "1.13.3": {
+            "Version": "1.13.3+0.x86.w64.mingw32"
+        },
+        "1.13.3~x86": {
+            "Version": "1.13.3+0.x86.w64.mingw32"
+        },
         "1.13~x86": {
-            "Version": "1.13.0-beta3+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
+        },
+        "1.14": {
+            "Version": "1.14.0-alpha2+0.x86.w64.mingw32"
+        },
+        "1.14.0-alpha1": {
+            "Version": "1.14.0-alpha1+0.x86.w64.mingw32"
+        },
+        "1.14.0-alpha1~x86": {
+            "Version": "1.14.0-alpha1+0.x86.w64.mingw32"
+        },
+        "1.14.0-alpha2": {
+            "Version": "1.14.0-alpha2+0.x86.w64.mingw32"
+        },
+        "1.14.0-alpha2~x86": {
+            "Version": "1.14.0-alpha2+0.x86.w64.mingw32"
+        },
+        "1.14~x86": {
+            "Version": "1.14.0-alpha2+0.x86.w64.mingw32"
         },
         "1.1~x86": {
             "Version": "1.1.1+0.x86.w64.mingw32"
@@ -1245,38 +1368,38 @@
             "Version": "1.9.4+0.x86.w64.mingw32"
         },
         "1~x86": {
-            "Version": "1.12.6+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
         },
         "alpha": {
-            "Version": "1.13.0-beta3+0.x86.w64.mingw32"
+            "Version": "1.14.0-alpha2+0.x86.w64.mingw32"
         },
         "alpha~x86": {
-            "Version": "1.13.0-beta3+0.x86.w64.mingw32"
+            "Version": "1.14.0-alpha2+0.x86.w64.mingw32"
         },
         "beta": {
-            "Version": "1.13.0-beta3+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
         },
         "beta~x86": {
-            "Version": "1.13.0-beta3+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
         },
         "lts": {
-            "Version": "1.10.11+0.x86.w64.mingw32"
+            "Version": "1.10.13+0.x86.w64.mingw32"
         },
         "lts~x86": {
-            "Version": "1.10.11+0.x86.w64.mingw32"
+            "Version": "1.10.13+0.x86.w64.mingw32"
         },
         "rc": {
-            "Version": "1.12.6+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
         },
         "rc~x86": {
-            "Version": "1.12.6+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
         },
         "release": {
-            "Version": "1.12.6+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
         },
         "release~x86": {
-            "Version": "1.12.6+0.x86.w64.mingw32"
+            "Version": "1.13.3+0.x86.w64.mingw32"
         }
     },
-    "Version": "1.0.86"
+    "Version": "1.0.100"
 }

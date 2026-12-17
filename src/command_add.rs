@@ -1,56 +1,212 @@
-use crate::config_file::{load_mut_config_db, save_config_db, JuliaupConfigChannel};
+use crate::channel_name::{ChannelBase, ChannelName};
+use crate::config_file::{
+    load_config_db, load_mut_config_db, save_config_db, JuliaupConfig, JuliaupConfigChannel,
+};
 use crate::global_paths::GlobalPaths;
+use crate::jsonstructs_versionsdb::JuliaupVersionDB;
 #[cfg(not(windows))]
 use crate::operations::create_symlink;
 use crate::operations::{
-    channel_to_name, install_non_db_version, install_version, update_version_db,
+    commit_version_install, download_version_to_temp, install_non_db_version, update_version_db,
 };
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
 use crate::versions_file::load_versions_db;
-use anyhow::{anyhow, Context, Result};
-use regex::Regex;
+use anyhow::{anyhow, bail, Context, Result};
+use tempfile::TempDir;
 
-pub fn run_command_add(channel: &str, paths: &GlobalPaths) -> Result<()> {
-    // This regex is dynamically compiled, but its runtime is negligible compared to downloading Julia
-    if Regex::new(r"^(?:pr\d+|nightly|\d+\.\d+-nightly)(?:~|$)")
-        .unwrap()
-        .is_match(channel)
-    {
-        return add_non_db(channel, paths);
+#[derive(Debug, PartialEq)]
+enum AddChannelOutcome {
+    Installed,
+    AlreadyInstalled,
+}
+
+/// Commits a downloaded database version after re-checking the channel under
+/// the exclusive configuration lock.
+///
+/// `downloaded` is `None` when the required version was already installed and
+/// no download was made; the caller must have verified under the same
+/// exclusive lock that the version is still installed.
+///
+/// A concurrent system-channel install only wins when it selected the same
+/// version. If it selected a different version, keep the completed download
+/// and move the channel to the version this `add` resolved before downloading.
+/// Non-system channels are explicit name claims and are never overwritten.
+fn commit_downloaded_channel(
+    channel: &str,
+    required_version: &str,
+    downloaded: Option<TempDir>,
+    config_data: &mut JuliaupConfig,
+    paths: &GlobalPaths,
+) -> Result<AddChannelOutcome> {
+    match config_data.installed_channels.get(channel) {
+        Some(JuliaupConfigChannel::SystemChannel { version }) if version != required_version => {}
+        Some(_) => return Ok(AddChannelOutcome::AlreadyInstalled),
+        None => {}
     }
 
-    update_version_db(&Some(channel.to_string()), paths)
-        .with_context(|| "Failed to update versions db.")?;
-    let version_db =
-        load_versions_db(paths).with_context(|| "`add` command failed to load versions db.")?;
+    match downloaded {
+        Some(downloaded) => {
+            commit_version_install(downloaded, required_version, config_data, paths)?
+        }
+        None => {
+            if !config_data
+                .installed_versions
+                .contains_key(required_version)
+            {
+                bail!(
+                    "Failed to add '{}' because version '{}' is not installed.",
+                    channel,
+                    required_version
+                );
+            }
+        }
+    }
 
+    config_data.installed_channels.insert(
+        channel.to_string(),
+        JuliaupConfigChannel::SystemChannel {
+            version: required_version.to_string(),
+        },
+    );
+
+    Ok(AddChannelOutcome::Installed)
+}
+
+pub fn run_command_add(channel: &str, paths: &GlobalPaths) -> Result<()> {
+    run_command_add_channels(&[channel.to_string()], paths)
+}
+
+pub fn run_command_add_channels(channels: &[String], paths: &GlobalPaths) -> Result<()> {
+    let mut names = Vec::new();
+    for channel in channels {
+        names.push(ChannelName::parse(channel)?);
+    }
+
+    // Check every versions db channel before downloading anything, so a typo fails straight away.
+    let version_db = if names.iter().any(|name| !name.is_direct_download()) {
+        update_version_db(&None, false, paths).with_context(|| "Failed to update versions db.")?;
+        let version_db =
+            load_versions_db(paths).with_context(|| "`add` command failed to load versions db.")?;
+        for (channel, name) in channels.iter().zip(&names) {
+            if !name.is_direct_download() && !version_db.available_channels.contains_key(channel) {
+                // Release variants (`1.14+opt`) are listed in the versions database
+                // like any other channel, from the first release built with them.
+                // Platforms added before their first Julia release (riscv64 ahead
+                // of 1.14) only have nightlies and, later, prereleases.
+                if !version_db.available_channels.contains_key("release") {
+                    bail!(
+                        "'{}' is not available on this platform. \
+                         `juliaup list` shows the channels that are, such as `nightly`.",
+                        channel
+                    );
+                }
+                if name.variants.is_empty() {
+                    bail!(
+                        "'{}' is not a valid Julia version or channel name.",
+                        channel
+                    );
+                }
+                bail!(
+                    "'{}' is not available: there is no `{}` build of '{}' for this platform.",
+                    channel,
+                    name.variant_suffix(),
+                    name.base
+                );
+            }
+        }
+        Some(version_db)
+    } else {
+        None
+    };
+
+    for (channel, name) in channels.iter().zip(&names) {
+        match &version_db {
+            Some(version_db) if !name.is_direct_download() => {
+                add_db_channel(channel, version_db, paths)?
+            }
+            _ => add_non_db(channel, name, paths)?,
+        }
+    }
+
+    Ok(())
+}
+
+fn add_db_channel(channel: &str, version_db: &JuliaupVersionDB, paths: &GlobalPaths) -> Result<()> {
     let required_version = &version_db
         .available_channels
         .get(channel)
         .ok_or_else(|| {
             anyhow!(
                 "'{}' is not a valid Julia version or channel name.",
-                &channel
+                channel
             )
         })?
         .version;
 
+    // Check whether the channel is already installed before downloading. This
+    // read only briefly takes a shared lock, which is released immediately.
+    let version_already_installed = {
+        let config_file = load_config_db(paths, None)
+            .with_context(|| "`add` command failed to load configuration data.")?;
+
+        if config_file.data.installed_channels.contains_key(channel) {
+            eprintln!("'{}' is already installed.", channel);
+            return Ok(());
+        }
+
+        config_file
+            .data
+            .installed_versions
+            .contains_key(required_version)
+    };
+
+    // Download and extract the version without holding the configuration lock,
+    // so concurrent juliaup processes (and the launcher) are not blocked. If
+    // another channel already installed the required version, skip the
+    // download and only move the channel pointer below.
+    let mut downloaded = if version_already_installed {
+        None
+    } else {
+        Some(download_version_to_temp(
+            required_version,
+            version_db,
+            paths,
+        )?)
+    };
+
+    // Re-acquire the exclusive lock to commit the installation.
     let mut config_file = load_mut_config_db(paths)
         .with_context(|| "`add` command failed to load configuration data.")?;
 
-    if config_file.data.installed_channels.contains_key(channel) {
-        eprintln!("'{}' is already installed.", &channel);
-        return Ok(());
+    // A version seen as installed above may have been removed concurrently
+    // (e.g. by `juliaup gc`); download it after all, again without the lock.
+    if downloaded.is_none()
+        && !config_file
+            .data
+            .installed_versions
+            .contains_key(required_version)
+    {
+        drop(config_file);
+        downloaded = Some(download_version_to_temp(
+            required_version,
+            version_db,
+            paths,
+        )?);
+        config_file = load_mut_config_db(paths)
+            .with_context(|| "`add` command failed to load configuration data.")?;
     }
 
-    install_version(required_version, &mut config_file.data, &version_db, paths)?;
-
-    config_file.data.installed_channels.insert(
-        channel.to_string(),
-        JuliaupConfigChannel::SystemChannel {
-            version: required_version.clone(),
-        },
-    );
+    if commit_downloaded_channel(
+        channel,
+        required_version,
+        downloaded,
+        &mut config_file.data,
+        paths,
+    )? == AddChannelOutcome::AlreadyInstalled
+    {
+        eprintln!("'{}' is already installed.", channel);
+        return Ok(());
+    }
 
     if config_file.data.default.is_none() {
         config_file.data.default = Some(channel.to_string());
@@ -87,18 +243,21 @@ pub fn run_command_add(channel: &str, paths: &GlobalPaths) -> Result<()> {
     Ok(())
 }
 
-fn add_non_db(channel: &str, paths: &GlobalPaths) -> Result<()> {
-    let mut config_file = load_mut_config_db(paths)
-        .with_context(|| "`add` command failed to load configuration data.")?;
+fn add_non_db(channel: &str, name: &ChannelName, paths: &GlobalPaths) -> Result<()> {
+    // Check whether the channel is already installed before downloading. This
+    // read only briefly takes a shared lock, which is released immediately.
+    {
+        let config_file = load_config_db(paths, None)
+            .with_context(|| "`add` command failed to load configuration data.")?;
 
-    if config_file.data.installed_channels.contains_key(channel) {
-        eprintln!("'{}' is already installed.", &channel);
-        return Ok(());
+        if config_file.data.installed_channels.contains_key(channel) {
+            eprintln!("'{}' is already installed.", channel);
+            return Ok(());
+        }
     }
 
     // Warn about security implications of PR builds
-    if let Some(caps) = Regex::new(r"^pr(\d+)").unwrap().captures(channel) {
-        let pr_number = &caps[1];
+    if let ChannelBase::Pr(pr_number) = name.base {
         eprintln!(
             "\nWARNING: Note that unmerged PRs may not have been reviewed for security issues etc."
         );
@@ -108,8 +267,17 @@ fn add_non_db(channel: &str, paths: &GlobalPaths) -> Result<()> {
         );
     }
 
-    let name = channel_to_name(channel)?;
-    let (config_channel, _used_dmg) = install_non_db_version(channel, &name, paths)?;
+    // Download and extract the version without holding the configuration lock.
+    let (config_channel, _used_dmg) = install_non_db_version(channel, paths)?;
+
+    // Re-acquire the exclusive lock to commit the installation.
+    let mut config_file = load_mut_config_db(paths)
+        .with_context(|| "`add` command failed to load configuration data.")?;
+
+    if config_file.data.installed_channels.contains_key(channel) {
+        eprintln!("'{}' is already installed.", channel);
+        return Ok(());
+    }
 
     config_file
         .data
@@ -139,4 +307,205 @@ fn add_non_db(channel: &str, paths: &GlobalPaths) -> Result<()> {
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config_file::JuliaupConfigVersion;
+    use std::path::Path;
+    use tempfile::Builder;
+
+    fn test_paths(dir: &Path) -> GlobalPaths {
+        GlobalPaths {
+            juliauphome: dir.to_path_buf(),
+            juliaupconfig: dir.join("juliaup.json"),
+            lockfile: dir.join(".juliaup-lock"),
+            versiondb: dir.join("versiondb-test.json"),
+            nightliesdb: dir.join("nightlies-test.json"),
+            #[cfg(feature = "selfupdate")]
+            juliaupselfhome: dir.to_path_buf(),
+            #[cfg(feature = "selfupdate")]
+            juliaupselfconfig: dir.join("juliaupself.json"),
+            #[cfg(feature = "selfupdate")]
+            juliaupselfbin: dir.to_path_buf(),
+        }
+    }
+
+    fn downloaded_install(dir: &Path, marker: &str) -> Result<TempDir> {
+        let downloaded = Builder::new().prefix("julia-temp-").tempdir_in(dir)?;
+        std::fs::create_dir_all(downloaded.path().join("bin"))?;
+        std::fs::write(downloaded.path().join("bin/julia"), marker)?;
+        Ok(downloaded)
+    }
+
+    fn installed_version(path: &str) -> JuliaupConfigVersion {
+        JuliaupConfigVersion {
+            path: path.to_string(),
+            binary_path: None,
+        }
+    }
+
+    #[test]
+    fn concurrent_different_system_version_commits_download() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = test_paths(dir.path());
+        let downloaded = downloaded_install(dir.path(), "downloaded")?;
+        let mut config = JuliaupConfig::default();
+
+        config.installed_versions.insert(
+            "1.10.11+0.test".to_string(),
+            installed_version("./julia-1.10.11+0.test"),
+        );
+        config.installed_channels.insert(
+            "1.10".to_string(),
+            JuliaupConfigChannel::SystemChannel {
+                version: "1.10.11+0.test".to_string(),
+            },
+        );
+
+        let outcome = commit_downloaded_channel(
+            "1.10",
+            "1.10.12+0.test",
+            Some(downloaded),
+            &mut config,
+            &paths,
+        )?;
+
+        assert_eq!(outcome, AddChannelOutcome::Installed);
+        assert!(config.installed_versions.contains_key("1.10.12+0.test"));
+        assert!(matches!(
+            config.installed_channels.get("1.10"),
+            Some(JuliaupConfigChannel::SystemChannel { version })
+                if version == "1.10.12+0.test"
+        ));
+        assert_eq!(
+            std::fs::read_to_string(paths.juliauphome.join("julia-1.10.12+0.test/bin/julia"))?,
+            "downloaded"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_same_system_version_discards_download() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = test_paths(dir.path());
+        let downloaded = downloaded_install(dir.path(), "duplicate")?;
+        let downloaded_path = downloaded.path().to_path_buf();
+        let target = paths.juliauphome.join("julia-1.10.12+0.test/bin");
+        std::fs::create_dir_all(&target)?;
+        std::fs::write(target.join("julia"), "existing")?;
+
+        let mut config = JuliaupConfig::default();
+        config.installed_versions.insert(
+            "1.10.12+0.test".to_string(),
+            installed_version("./julia-1.10.12+0.test"),
+        );
+        config.installed_channels.insert(
+            "1.10".to_string(),
+            JuliaupConfigChannel::SystemChannel {
+                version: "1.10.12+0.test".to_string(),
+            },
+        );
+
+        let outcome = commit_downloaded_channel(
+            "1.10",
+            "1.10.12+0.test",
+            Some(downloaded),
+            &mut config,
+            &paths,
+        )?;
+
+        assert_eq!(outcome, AddChannelOutcome::AlreadyInstalled);
+        assert!(!downloaded_path.exists());
+        assert_eq!(std::fs::read_to_string(target.join("julia"))?, "existing");
+        Ok(())
+    }
+
+    #[test]
+    fn already_installed_version_commits_without_download() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = test_paths(dir.path());
+        let mut config = JuliaupConfig::default();
+
+        config.installed_versions.insert(
+            "1.10.12+0.test".to_string(),
+            installed_version("./julia-1.10.12+0.test"),
+        );
+        config.installed_channels.insert(
+            "release".to_string(),
+            JuliaupConfigChannel::SystemChannel {
+                version: "1.10.12+0.test".to_string(),
+            },
+        );
+
+        let outcome =
+            commit_downloaded_channel("1.10", "1.10.12+0.test", None, &mut config, &paths)?;
+
+        assert_eq!(outcome, AddChannelOutcome::Installed);
+        assert!(matches!(
+            config.installed_channels.get("1.10"),
+            Some(JuliaupConfigChannel::SystemChannel { version })
+                if version == "1.10.12+0.test"
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn missing_version_without_download_fails() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = test_paths(dir.path());
+        let mut config = JuliaupConfig::default();
+
+        let result = commit_downloaded_channel("1.10", "1.10.12+0.test", None, &mut config, &paths);
+
+        assert!(result.is_err());
+        assert!(!config.installed_channels.contains_key("1.10"));
+        Ok(())
+    }
+
+    fn assert_concurrent_explicit_channel_is_preserved(
+        explicit_channel: JuliaupConfigChannel,
+    ) -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = test_paths(dir.path());
+        let mut config = JuliaupConfig::default();
+        config
+            .installed_channels
+            .insert("1.10".to_string(), explicit_channel.clone());
+        let downloaded = downloaded_install(dir.path(), "downloaded")?;
+        let downloaded_path = downloaded.path().to_path_buf();
+
+        let outcome = commit_downloaded_channel(
+            "1.10",
+            "1.10.12+0.test",
+            Some(downloaded),
+            &mut config,
+            &paths,
+        )?;
+
+        assert_eq!(outcome, AddChannelOutcome::AlreadyInstalled);
+        assert!(!downloaded_path.exists());
+        assert!(config.installed_channels.get("1.10") == Some(&explicit_channel));
+        assert!(!config.installed_versions.contains_key("1.10.12+0.test"));
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_explicit_channels_preserve_name_claim() -> Result<()> {
+        assert_concurrent_explicit_channel_is_preserved(JuliaupConfigChannel::LinkedChannel {
+            command: "/custom/julia".to_string(),
+            args: None,
+        })?;
+        assert_concurrent_explicit_channel_is_preserved(
+            JuliaupConfigChannel::DirectDownloadChannel {
+                path: "./julia-1.10".to_string(),
+                url: "https://example.com/julia.tar.gz".to_string(),
+                local_etag: "etag".to_string(),
+                server_etag: "etag".to_string(),
+                version: "1.10.99-DEV".to_string(),
+                binary_path: None,
+            },
+        )
+    }
 }

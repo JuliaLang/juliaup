@@ -16,7 +16,7 @@ jobs:
   check-juliaup:
     runs-on: ${{ matrix.runner }}
     strategy:
-      fail-fast: ${{ github.ref != 'refs/heads/main' }}
+      fail-fast: false
       matrix:
         label: [
           x86_64-pc-windows-msvc-windowsstore,
@@ -34,7 +34,9 @@ jobs:
           i686-unknown-linux-musl,
           aarch64-unknown-linux-gnu,
           aarch64-unknown-linux-musl,
-          aarch64-apple-darwin
+          aarch64-apple-darwin,
+          riscv64gc-unknown-linux-gnu,
+          riscv64gc-unknown-linux-musl
           ]
         include:
           - label: x86_64-pc-windows-msvc-windowsstore
@@ -121,6 +123,18 @@ jobs:
             runner: ubuntu-latest
             features: selfupdate,binjuliainstaller,binjulialauncher
             rustflags: -C target-feature=+crt-static
+          - label: riscv64gc-unknown-linux-gnu
+            target: riscv64gc-unknown-linux-gnu
+            os: ubuntu
+            runner: ubuntu-latest
+            features: selfupdate,binjuliainstaller,binjulialauncher
+            rustflags:
+          - label: riscv64gc-unknown-linux-musl
+            target: riscv64gc-unknown-linux-musl
+            os: ubuntu
+            runner: ubuntu-latest
+            features: selfupdate,binjuliainstaller,binjulialauncher
+            rustflags: -C target-feature=+crt-static
           - label: aarch64-apple-darwin
             target: aarch64-apple-darwin
             os: macos
@@ -128,32 +142,38 @@ jobs:
             features: selfupdate,binjuliainstaller,binjulialauncher
             rustflags:
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - if: ${{ contains(matrix.target, '-musl') }}
       run: sudo apt-get install musl-tools
-    - uses: actions-rust-lang/setup-rust-toolchain@150fca883cd4034361b621bd4e6a9d34e5143606 # v1.15.4
+    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
       with:
-        toolchain: stable
         target: ${{matrix.target}}
+        # Without this, all matrix jobs on one OS share a single job-id-based
+        # cache key. The cross containers differ in glibc version (see
+        # Cross.toml), so a target/ dir saved by a new-glibc job breaks build
+        # scripts when restored into an old-glibc container.
+        cache-key: ${{matrix.label}}
     - if: ${{ matrix.os == 'ubuntu' }}
-      uses: taiki-e/install-action@5939f3337e40968c39aa70f5ecb1417a92fb25a0 # v2.75.15
+      uses: taiki-e/install-action@7623a79cdfecb99d681017af368ca353d9f49bb5 # v2.87.19
       with:
         tool: cross
     - name: Check build
-      uses: clechasseur/rs-cargo@34806c2f3a52f2f236510fb17044cbcc62f04eba # v5.0.3
+      uses: clechasseur/rs-cargo@a12d4742fa9b832ccb29dc394a68ab577b0c9fb8 # v5.1.0
       with:
         command: check
         tool: ${{ matrix.os == 'ubuntu' && 'cross' || 'cargo' }}
         args: --release --bins --target ${{matrix.target}} --features ${{matrix.features}}
       env:
-        CARGO_TARGET_x86_64-unknown-linux-musl: ${{matrix.rustflags}}
-        CARGO_TARGET_i686-unknown-linux-musl: ${{matrix.rustflags}}
-        CARGO_TARGET_aarch64-unknown-linux-musl: ${{matrix.rustflags}}
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        AWS_LC_SYS_CMAKE_BUILDER: "1"
 
   test-juliaup:
     runs-on: ${{ matrix.runner }}
     strategy:
-      fail-fast: ${{ github.ref != 'refs/heads/main' }}
+      fail-fast: false
       matrix:
         target: [
           x86_64-pc-windows-msvc,
@@ -222,7 +242,7 @@ jobs:
             rustflags:
             toolchain: stable
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - if: ${{ contains(matrix.target, '-musl') }}
       run: sudo apt-get install musl-tools
     - uses: egor-tensin/setup-mingw@41b837e47d7f85214629d255b9c4bc3fcbe9fd63 # v3.0
@@ -230,48 +250,170 @@ jobs:
       with:
         platform: x86
         version: 12.2.0
-    - uses: actions-rust-lang/setup-rust-toolchain@150fca883cd4034361b621bd4e6a9d34e5143606 # v1.15.4
+    - name: Resolve toolchain from rust-toolchain.toml
+      id: toolchain
+      shell: bash
+      run: |
+        ver=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
+        # stable-i686-gnu keeps the x86_64 host toolchain and cross-compiles to the
+        # i686 target: rustup >= 1.29.1 refuses to install i686 Windows host
+        # toolchains on 64-bit Windows without --force-non-host.
+        case "${{ matrix.toolchain }}" in
+          stable-gnu) echo "name=${ver}-x86_64-pc-windows-gnu" >> "$GITHUB_OUTPUT" ;;
+          *) echo "name=${ver}" >> "$GITHUB_OUTPUT" ;;
+        esac
+    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
       if: ${{ ! contains(matrix.target, 'freebsd') }}
       with:
-        toolchain: ${{matrix.toolchain}}
+        toolchain: ${{ steps.toolchain.outputs.name }}
         target: ${{matrix.target}}
     - name: Test
       if: ${{ ! contains(matrix.target, 'freebsd') }}
       run: cargo test --target ${{matrix.target}} --features ${{matrix.features}}
       env:
-        CARGO_TARGET_x86_64-unknown-linux-musl: ${{matrix.rustflags}}
-        CARGO_TARGET_i686-unknown-linux-musl: ${{matrix.rustflags}}
-        CARGO_TARGET_aarch64-unknown-linux-musl: ${{matrix.rustflags}}
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
+        CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUSTFLAGS: ${{matrix.rustflags}}
     - name: Free Disk Space
       if: ${{ contains(matrix.target, 'freebsd') }}
-      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
+      uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
       with:
         tool-cache: true
         # Removing "large packages" alone takes a couple of minutes, it could
         # be switched to true if more space is needed (it'd save ~5 GB or so)
         large-packages: false
-    - name: Test FreeBSD
+    - name: Start FreeBSD VM
       if: ${{ contains(matrix.target, 'freebsd') }}
-      uses: cross-platform-actions/action@492b0c80085400348c599edace11141a4ee73524 # v0.32.0
+      uses: cross-platform-actions/action@e0b9770014ba65d5e0815f15b74031c3a635f641 # v1.6.0
       with:
         operating_system: freebsd
-        version: '13.4'
+        version: '14.5'
         architecture: x86-64
         cpu_count: 4
         memory: '12G'
         sync_files: runner-to-vm
         shell: sh
-        run: |
-          df -h
-          RUST_VERSION=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
-          fetch https://sh.rustup.rs -o - | sh -s -- -y --default-toolchain "$RUST_VERSION" --profile minimal
-          . "${HOME}/.cargo/env"
-          export RUST_BACKTRACE=full
-          # Clean up to maximize available disk space
-          rm -rf target
-          rm -rf ~/.cargo/registry/cache
-          rm -rf ~/.cargo/git/db
-          pkg clean -y
-          df -h
-          export CARGO_INCREMENTAL=0
-          cargo test --verbose --target ${{matrix.target}} --features ${{matrix.features}}
+    - name: Test FreeBSD
+      if: ${{ contains(matrix.target, 'freebsd') }}
+      shell: cpa.sh {0} --sync-files runner-to-vm
+      run: |
+        df -h
+        RUST_VERSION=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
+        fetch https://sh.rustup.rs -o - | sh -s -- -y --default-toolchain "$RUST_VERSION" --profile minimal
+        . "${HOME}/.cargo/env"
+        export RUST_BACKTRACE=full
+        # Clean up to maximize available disk space
+        rm -rf target
+        rm -rf ~/.cargo/registry/cache
+        rm -rf ~/.cargo/git/db
+        pkg clean -y
+        df -h
+        export CARGO_INCREMENTAL=0
+        cargo test --verbose --target ${{matrix.target}} --features ${{matrix.features}}
+
+  test-selfupdate:
+    # Exercises the real `juliaup self update` code path end-to-end against a
+    # local mock server (see tests/command_selfupdate_test.rs, issue #805).
+    # Runs in its own job because it needs the `selfupdate` feature, which
+    # changes config loading in a way that is incompatible with the other
+    # integration tests.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu
+            runner: ubuntu-latest
+          - os: macos
+            runner: macos-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Resolve toolchain from rust-toolchain.toml
+      id: toolchain
+      shell: bash
+      run: |
+        ver=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
+        echo "name=${ver}" >> "$GITHUB_OUTPUT"
+    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+      with:
+        toolchain: ${{ steps.toolchain.outputs.name }}
+    - name: Test self update
+      run: cargo test --features selfupdate,binjulialauncher --test command_selfupdate_test
+
+  test-juliaupgui:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: ${{ github.ref != 'refs/heads/main' }}
+      matrix:
+        include:
+          - runner: ubuntu-latest
+          - runner: macos-latest
+          - runner: windows-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+    - name: Test juliaupgui
+      run: cargo test -p juliaupgui
+
+  # The Linux GUI that ships to users is built against glibc 2.28 in a
+  # manylinux container (see the action for why); make sure it keeps building
+  # there and that the glibc floor does not creep up.
+  test-juliaupgui-linux-glibc:
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: ${{ github.ref != 'refs/heads/main' }}
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            image: quay.io/pypa/manylinux_2_28_x86_64@sha256:53390351aeb4688114b02c36a23b3e6ce1166ee9b7afc5df1a4f776354fc764c # 2026.09.05-1
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            image: quay.io/pypa/manylinux_2_28_aarch64@sha256:ad74e53b713f3b07d8c889c526dc0c6500da9827b45e38739570875fef52e28f # 2026.09.05-1
+    steps:
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/build-juliaupgui-linux
+      with:
+        target: ${{ matrix.target }}
+
+  # FreeBSD needs its own job: the GUI's X11/xkb/OpenGL dependencies come from
+  # ports, so it cannot be cross-compiled from the base-only cross sysroot the
+  # way the CLI is. It is built and tested inside a real FreeBSD VM instead.
+  test-juliaupgui-freebsd:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Free Disk Space
+      uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+      with:
+        tool-cache: true
+        large-packages: false
+    - name: Start FreeBSD VM
+      uses: cross-platform-actions/action@e0b9770014ba65d5e0815f15b74031c3a635f641 # v1.6.0
+      with:
+        operating_system: freebsd
+        version: '14.5'
+        architecture: x86-64
+        cpu_count: 4
+        memory: '12G'
+        sync_files: runner-to-vm
+        shell: sh
+    - name: Test juliaupgui on FreeBSD
+      shell: cpa.sh {0} --sync-files runner-to-vm
+      run: |
+        df -h
+        RUST_VERSION=$(grep '^channel = ' rust-toolchain.toml | sed 's/channel = "\(.*\)"/\1/')
+        fetch https://sh.rustup.rs -o - | sh -s -- -y --default-toolchain "$RUST_VERSION" --profile minimal
+        . "${HOME}/.cargo/env"
+        export RUST_BACKTRACE=full
+        # Clean up to maximize available disk space
+        rm -rf target
+        rm -rf ~/.cargo/registry/cache
+        rm -rf ~/.cargo/git/db
+        sudo pkg install -y pkgconf libX11 libxcb libxkbcommon mesa-libs
+        sudo pkg clean -y
+        df -h
+        export CARGO_INCREMENTAL=0
+        cargo test --verbose -p juliaupgui
