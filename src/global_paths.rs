@@ -11,7 +11,16 @@ pub struct GlobalPaths {
     #[cfg(feature = "selfupdate")]
     pub juliaupselfconfig: PathBuf,
     pub juliaupselfexecfolder: PathBuf,
-    pub juliaupselfexec: PathBuf,
+}
+
+impl GlobalPaths {
+    /// The `juliaup` binary. It sits next to `julialauncher`, so this also
+    /// holds when the launcher called `get_paths()`. Derived on each call
+    /// because the installer reassigns `juliaupselfexecfolder`.
+    pub fn juliaupselfexec(&self) -> PathBuf {
+        self.juliaupselfexecfolder
+            .join(format!("juliaup{}", std::env::consts::EXE_SUFFIX))
+    }
 }
 
 fn get_juliaup_home_path() -> Result<PathBuf> {
@@ -57,23 +66,14 @@ pub fn get_paths() -> Result<GlobalPaths> {
     let my_own_path = std::env::current_exe()
         .with_context(|| "Could not determine the path of the running exe.")?;
 
-    let canonicalized = if let Ok(canonical) = dunce::canonicalize(&my_own_path) {
-        canonical
-    } else {
-        my_own_path
-    };
+    // Resolve symlinks so that a `julia` symlink in another folder still
+    // finds `juliaup` next to the real `julialauncher`.
+    let canonicalized = dunce::canonicalize(&my_own_path).unwrap_or(my_own_path);
 
     let juliaupselfexecfolder = canonicalized
         .parent()
         .ok_or_else(|| anyhow!("Could not determine parent."))?
         .to_path_buf();
-
-    let juliaupselfexec =
-        juliaupselfexecfolder.join(format!("juliaup{}", std::env::consts::EXE_SUFFIX));
-    // `get_paths()` is called from both `julialauncher` and `juliaup`. When the
-    // launcher calls it, `current_exe()` returns the launcher's path, not
-    // juliaup's. they are siblings in the bin dir, so we go `parent()` to get
-    // the bin dir, then rejoin `juliaup` to find the juliaup binary.
 
     let juliaupconfig = juliauphome.join("juliaup.json");
 
@@ -98,6 +98,26 @@ pub fn get_paths() -> Result<GlobalPaths> {
         #[cfg(feature = "selfupdate")]
         juliaupselfconfig,
         juliaupselfexecfolder,
-        juliaupselfexec,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Mimic the installer: it runs from a temporary directory, then points
+    // `juliaupselfexecfolder` at the install location before configuring the
+    // background self-update, which schedules `juliaupselfexec`.
+    #[test]
+    fn juliaupselfexec_follows_juliaupselfexecfolder() {
+        let mut paths = get_paths().unwrap();
+        let install_bin = std::env::temp_dir().join("juliaup-install").join("bin");
+
+        paths.juliaupselfexecfolder = install_bin.clone();
+
+        assert_eq!(
+            paths.juliaupselfexec(),
+            install_bin.join(format!("juliaup{}", std::env::consts::EXE_SUFFIX))
+        );
+    }
 }

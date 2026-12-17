@@ -39,9 +39,9 @@ pub struct UserError {
     msg: String,
 }
 
-fn do_initial_setup(juliaupconfig_path: &Path, path: &GlobalPaths) -> Result<()> {
-    if !juliaupconfig_path.exists() {
-        std::process::Command::new(&path.juliaupselfexec)
+fn do_initial_setup(paths: &GlobalPaths) -> Result<()> {
+    if !paths.juliaupconfig.exists() {
+        std::process::Command::new(paths.juliaupselfexec())
             .arg("46029ef5-0b73-4a71-bff3-d0d05de42aac") // This is our internal command to do the initial setup
             .status()
             .with_context(|| "Failed to start juliaup for the initial setup.")?;
@@ -69,7 +69,7 @@ fn run_versiondb_update(
             };
 
         if should_run {
-            std::process::Command::new(&paths.juliaupselfexec)
+            std::process::Command::new(paths.juliaupselfexec())
                 .args(["0cf1528f-0b15-46b1-9ac9-e5bf5ccccbcf"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -100,7 +100,7 @@ fn run_selfupdate(
         };
 
         if should_run {
-            std::process::Command::new(&paths.juliaupselfexec)
+            std::process::Command::new(paths.juliaupselfexec())
                 .args(["self", "update"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -255,7 +255,7 @@ fn spawn_juliaup_add(
         );
     }
 
-    let status = std::process::Command::new(&paths.juliaupselfexec)
+    let status = std::process::Command::new(paths.juliaupselfexec())
         .args(["add", channel])
         .status()
         .with_context(|| format!("Failed to spawn juliaup to install channel '{}'", channel))?;
@@ -597,7 +597,7 @@ fn run_app() -> Result<i32> {
 
     let paths = get_paths().with_context(|| "Trying to load all global paths.")?;
 
-    do_initial_setup(&paths.juliaupconfig, &paths)
+    do_initial_setup(&paths)
         .with_context(|| "The Julia launcher failed to run the initial setup steps.")?;
 
     // Read the configuration without taking the configuration lock, so that

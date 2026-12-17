@@ -108,10 +108,13 @@ pub fn run_command_selfupdate(paths: &GlobalPaths) -> Result<()> {
 
         download_extract_sans_parent(new_juliaup_url.as_ref(), &paths.juliaupselfexecfolder, 0)?;
 
-        std::process::Command::new(&paths.juliaupselfexec)
+        // Only warn: the new binaries are already in place, so the update succeeded.
+        if let Err(e) = std::process::Command::new(paths.juliaupselfexec())
             .arg("_post-update")
             .status()
-            .with_context(|| "Failed to run post-update hook.")?;
+        {
+            eprintln!("Warning: post-update hook failed: {e}");
+        }
 
         eprintln!("Updated Juliaup to version {}.", version);
     }

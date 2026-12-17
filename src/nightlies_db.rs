@@ -578,7 +578,6 @@ mod tests {
             #[cfg(feature = "selfupdate")]
             juliaupselfconfig: dir.join("self.json"),
             juliaupselfexecfolder: dir.to_path_buf(),
-            juliaupselfexec: dir.join(format!("juliaup{}", std::env::consts::EXE_SUFFIX)),
         }
     }
 

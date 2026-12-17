@@ -217,7 +217,11 @@ pub fn get_channel_link_dir(paths: &GlobalPaths) -> Result<PathBuf> {
             let mut path = paths.juliaupselfexecfolder.clone();
 
             if let Some(home_dir) = dirs::home_dir() {
-                if !path.starts_with(&home_dir) {
+                // Resolve the home folder because `juliaupselfexecfolder` is resolved.
+                let resolved_home_dir =
+                    dunce::canonicalize(&home_dir).unwrap_or_else(|_| home_dir.clone());
+
+                if !path.starts_with(&resolved_home_dir) {
                     path = home_dir.join(".local").join("bin");
 
                     if !path.is_absolute() {

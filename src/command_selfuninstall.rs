@@ -46,6 +46,11 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         Err(e) => eprintln!(" Failed: {e}."),
     };
 
+    // Resolve symlinks because `juliaupselfhome` below derives from the
+    // resolved `juliaupselfexecfolder`. Do it before the folder is deleted.
+    let resolved_juliauphome =
+        dunce::canonicalize(&paths.juliauphome).unwrap_or_else(|_| paths.juliauphome.clone());
+
     eprint!(
         "Deleting Juliaup home folder {}.",
         paths.juliauphome.display()
@@ -60,7 +65,7 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Could not determine parent of own executable folder."))?;
 
-    if paths.juliauphome != juliaupselfhome {
+    if resolved_juliauphome != juliaupselfhome {
         let juliaup_binfolder_path = paths.juliaupselfexecfolder.clone();
         let julia_symlink_path = juliaup_binfolder_path.join("julia");
         let julialauncher_path = juliaup_binfolder_path.join("julialauncher");

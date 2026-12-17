@@ -1872,7 +1872,9 @@ fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
 
 pub fn remove_symlink(symlink_name: &String, paths: &GlobalPaths) -> Result<()> {
     let symlink_path = get_channel_link_dir(paths)
-        .with_context(|| "Failed to retrieve binary directory while trying to remove a symlink.")?
+        .with_context(|| {
+            "Failed to retrieve the channel symlink directory while trying to remove a symlink."
+        })?
         .join(symlink_name);
 
     print_juliaup_style(
@@ -2046,8 +2048,9 @@ pub fn create_symlink(
     symlink_name: &String,
     paths: &GlobalPaths,
 ) -> Result<()> {
-    let symlink_folder = get_channel_link_dir(paths)
-        .with_context(|| "Failed to retrieve binary directory while trying to create a symlink.")?;
+    let symlink_folder = get_channel_link_dir(paths).with_context(|| {
+        "Failed to retrieve the channel symlink directory while trying to create a symlink."
+    })?;
 
     let symlink_path = symlink_folder.join(symlink_name);
     let updating = _remove_symlink(&symlink_path)?;
@@ -2096,7 +2099,8 @@ pub fn install_background_selfupdate(interval: i64, paths: &GlobalPaths) -> Resu
     use itertools::Itertools;
     use std::process::Stdio;
 
-    let my_own_path = paths.juliaupselfexec.to_str().unwrap();
+    let juliaup_path = paths.juliaupselfexec();
+    let my_own_path = juliaup_path.to_str().unwrap();
 
     match std::env::var("WSL_DISTRO_NAME") {
         // This is the WSL case, where we schedule a Windows task to do the update
