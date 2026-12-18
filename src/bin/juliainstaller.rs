@@ -253,7 +253,7 @@ pub fn main() -> Result<()> {
         "Juliainstaller",
         env!("CARGO_PKG_VERSION")
     )
-    .support("https://github.com/JuliaLang/juliaup"));
+    .support(juliaup::CRASH_REPORT_SUPPORT));
 
     let env = env_logger::Env::new()
         .filter("JULIAUP_LOG")
