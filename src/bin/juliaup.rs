@@ -165,7 +165,7 @@ fn main() -> Result<()> {
         }
         Juliaup::Gui {} => {
             let exe = paths
-                .juliaupselfexecfolder
+                .juliabinfolder()?
                 .join(format!("juliaupgui{}", std::env::consts::EXE_SUFFIX));
             if !exe.exists() {
                 anyhow::bail!(

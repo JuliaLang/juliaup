@@ -81,3 +81,56 @@ fn post_update_restores_julia_symlink() {
         .success()
         .stdout("1.12.0");
 }
+
+/// `install/bin/juliaup` links to `tools/juliaup`, and `tools` holds an
+/// unrelated regular file named `julia`. Builds without self-update run the
+/// hook in the folder of the resolved executable, `tools`; the hook must not
+/// replace that file.
+#[test]
+fn post_update_keeps_regular_file_named_julia() {
+    let env = TestEnv::new();
+    let root = assert_fs::TempDir::new().unwrap();
+    let install_bin = root.path().join("install").join("bin");
+    let tools = root.path().join("tools");
+    fs::create_dir_all(&install_bin).unwrap();
+    fs::create_dir_all(&tools).unwrap();
+    copy_executable(&cargo_bin("juliaup"), &tools.join("juliaup"));
+    fs::write(tools.join("julialauncher"), "launcher").unwrap();
+    fs::write(tools.join("julia"), "unrelated").unwrap();
+    symlink(tools.join("juliaup"), install_bin.join("juliaup")).unwrap();
+    fs::write(install_bin.join("julialauncher"), "launcher").unwrap();
+
+    juliaup(&install_bin.join("juliaup"), &env)
+        .arg("_post-update")
+        .assert()
+        .success();
+
+    assert!(!tools.join("julia").symlink_metadata().unwrap().is_symlink());
+    assert_eq!(
+        fs::read_to_string(tools.join("julia")).unwrap(),
+        "unrelated"
+    );
+}
+
+/// A `julia` symlink whose target is gone is replaced by one to the launcher.
+#[test]
+fn post_update_replaces_dangling_julia_symlink() {
+    let env = TestEnv::new();
+    let bin = assert_fs::TempDir::new().unwrap();
+    let juliaup_exe = bin.path().join("juliaup");
+    let julialauncher = bin.path().join("julialauncher");
+    copy_executable(&cargo_bin("juliaup"), &juliaup_exe);
+    fs::write(&julialauncher, "launcher").unwrap();
+    let julia = bin.path().join("julia");
+    symlink(bin.path().join("gone"), &julia).unwrap();
+
+    juliaup(&juliaup_exe, &env)
+        .arg("_post-update")
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::canonicalize(&julia).unwrap(),
+        fs::canonicalize(&julialauncher).unwrap()
+    );
+}

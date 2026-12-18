@@ -35,14 +35,23 @@ fn restore_symlinks(bin_path: &std::path::Path, paths: &GlobalPaths) -> Result<(
     let launcher_path = bin_path.join("julialauncher");
     if launcher_path.exists() {
         let julia_symlink = bin_path.join("julia");
-        // Remove any stale or dangling link before recreating it.
-        let _ = std::fs::remove_file(&julia_symlink);
-        std::os::unix::fs::symlink(&launcher_path, &julia_symlink).with_context(|| {
-            format!(
-                "failed to create symlink `{}`.",
-                julia_symlink.to_string_lossy()
-            )
-        })?;
+        match julia_symlink.symlink_metadata() {
+            // Leave anything but a symlink alone: Juliaup did not create it.
+            Ok(metadata) if !metadata.is_symlink() => eprintln!(
+                "Warning: not replacing `{}`, which is not a symlink.",
+                julia_symlink.display()
+            ),
+            // Missing, or a stale or dangling symlink: recreate it.
+            _ => {
+                let _ = std::fs::remove_file(&julia_symlink);
+                std::os::unix::fs::symlink(&launcher_path, &julia_symlink).with_context(|| {
+                    format!(
+                        "failed to create symlink `{}`.",
+                        julia_symlink.to_string_lossy()
+                    )
+                })?;
+            }
+        }
     }
 
     let config_file = load_config_db(paths, None)

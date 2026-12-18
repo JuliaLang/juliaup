@@ -740,3 +740,46 @@ fn post_update_changes_only_the_installation() {
             .stderr(predicate::str::contains(NO_INSTALLATION));
     }
 }
+
+/// `~/.juliaup/bin/juliaup` links to `~/tools/juliaup`. `juliaup gui` must
+/// start the `juliaupgui` installed next to `julia`, in `~/.juliaup/bin`.
+/// Linux reports only the resolved `~/tools/juliaup`, so there the
+/// installation is unidentified and the command must fail.
+#[test]
+fn gui_runs_from_installation_bin_folder() {
+    let env = TestEnv::new();
+    let home = assert_fs::TempDir::new().unwrap();
+    let install_bin = home.path().join(".juliaup").join("bin");
+    let tools = home.path().join("tools");
+    std::fs::create_dir_all(&install_bin).unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(home.path().join(".juliaup").join("juliaupself.json"), "{}").unwrap();
+    copy_executable(&cargo_bin("juliaup"), &tools.join("juliaup"));
+    std::os::unix::fs::symlink(tools.join("juliaup"), install_bin.join("juliaup")).unwrap();
+
+    // A stand-in GUI that records that it ran. It is written elsewhere and
+    // copied into place by `cp`, as `copy_executable` explains.
+    let ran = home.path().join("gui-ran");
+    let script = home.path().join("juliaupgui.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho ran > '{}'\n", ran.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    copy_executable(&script, &install_bin.join("juliaupgui"));
+
+    let mut cmd = Command::new(install_bin.join("juliaup"));
+    env.apply_env(&mut cmd);
+    let assert = cmd.env("HOME", home.path()).arg("gui").assert();
+
+    if cfg!(target_os = "macos") {
+        assert.success();
+        assert_eq!(std::fs::read_to_string(&ran).unwrap(), "ran\n");
+    } else {
+        assert
+            .failure()
+            .stderr(predicate::str::contains(NO_INSTALLATION));
+        assert!(!ran.exists());
+    }
+}
