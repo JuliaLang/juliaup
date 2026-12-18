@@ -5,16 +5,18 @@ use crate::operations::refresh_existing_shell_init_blocks;
 use anyhow::Result;
 
 pub fn run_command_post_update(paths: &GlobalPaths) -> Result<()> {
-    let bin_path = &paths.juliaupselfexecfolder;
+    // Before changing anything: self-managed builds fail here unless the
+    // installation is identified.
+    let bin_path = paths.juliabinfolder()?;
 
     if let Err(e) = write_completion_files::<Juliaup>(&paths.juliauphome, "juliaup") {
         eprintln!("Warning: failed to write completion files: {e}");
     }
-    if let Err(e) = refresh_existing_shell_init_blocks(bin_path, &paths.juliauphome) {
+    if let Err(e) = refresh_existing_shell_init_blocks(&bin_path, &paths.juliauphome) {
         eprintln!("Warning: failed to refresh shell init blocks: {e}");
     }
     #[cfg(not(windows))]
-    if let Err(e) = restore_symlinks(bin_path, paths) {
+    if let Err(e) = restore_symlinks(&bin_path, paths) {
         eprintln!("Warning: failed to restore Julia symlinks: {e}");
     }
 

@@ -10,8 +10,8 @@ pub struct GlobalPaths {
     pub versiondb: PathBuf,
     /// The cached nightly catalog, see `nightlies_db`.
     pub nightliesdb: PathBuf,
-    /// The Juliaup installation, see `find_juliaupselfhome`, or why none
-    /// could be identified.
+    /// The Juliaup installation with symlinks resolved, see
+    /// `find_juliaupselfhome`, or why none could be identified.
     #[cfg(feature = "selfupdate")]
     pub juliaupselfhome: std::result::Result<PathBuf, String>,
     /// The folder of the running binary, with symlinks resolved. Sibling
@@ -47,22 +47,39 @@ impl GlobalPaths {
     pub fn juliaupselfbin(&self) -> Result<PathBuf> {
         Ok(self.established_juliaupselfhome()?.join("bin"))
     }
+
+    /// The folder that holds `julia`: the installation's `bin` folder in
+    /// self-managed builds, else the folder of the running binary.
+    pub fn juliabinfolder(&self) -> Result<PathBuf> {
+        #[cfg(feature = "selfupdate")]
+        let folder = self.juliaupselfbin()?;
+        #[cfg(not(feature = "selfupdate"))]
+        let folder = self.juliaupselfexecfolder.clone();
+        Ok(folder)
+    }
 }
 
 /// Identify the installation that the running executable belongs to, as a
 /// folder holding `juliaupself.json` and a `bin` folder whose entry of the
 /// executable's name resolves to the running executable; the installer
-/// creates both. The candidates are the grandparents of `exe`, the path
+/// creates both. A `bin` that is a symlink disqualifies the folder, because
+/// the installer never creates one and it leads to a folder Juliaup does not
+/// own. The candidates are the grandparents of `exe`, the path
 /// `current_exe()` reports, and of `resolved_exe`, because macOS reports the
-/// path the binary was started by, whereas Linux resolves symlinks. Two
-/// qualifying folders are ambiguous, so neither is used.
+/// path the binary was started by, whereas Linux resolves symlinks. The
+/// result has symlinks resolved, so that it stays valid when uninstalling
+/// deletes a symlink leading to it. Two qualifying folders are ambiguous, so
+/// neither is used.
 #[cfg(feature = "selfupdate")]
-fn find_juliaupselfhome(exe: &Path, resolved_exe: &Path) -> std::result::Result<PathBuf, String> {
+pub(crate) fn find_juliaupselfhome(
+    exe: &Path,
+    resolved_exe: &Path,
+) -> std::result::Result<PathBuf, String> {
     use crate::utils::resolve_symlinks;
 
     let name = exe.file_name().unwrap_or_default().to_string_lossy();
     let mut checked: Vec<&Path> = Vec::new();
-    let mut found: Vec<&Path> = Vec::new();
+    let mut found: Vec<PathBuf> = Vec::new();
 
     for path in [exe, resolved_exe] {
         let Some(home) = path.parent().and_then(Path::parent) else {
@@ -73,23 +90,24 @@ fn find_juliaupselfhome(exe: &Path, resolved_exe: &Path) -> std::result::Result<
         };
         checked.push(home);
 
-        let qualifies = home.join("juliaupself.json").is_file()
-            && resolve_symlinks(&home.join("bin").join(path_name)) == resolved_exe;
-        let known = found
-            .iter()
-            .any(|f| resolve_symlinks(f) == resolve_symlinks(home));
-        if qualifies && !known {
+        let bin = home.join("bin");
+        let qualifies = bin.symlink_metadata().is_ok_and(|bin| bin.is_dir())
+            && home.join("juliaupself.json").is_file()
+            && resolve_symlinks(&bin.join(path_name)) == resolved_exe;
+        let home = resolve_symlinks(home);
+        if qualifies && !found.contains(&home) {
             found.push(home);
         }
     }
 
     match found.as_slice() {
-        [home] => Ok(home.to_path_buf()),
+        [home] => Ok(home.clone()),
         [] => Err(format!(
             "Could not identify the Juliaup installation of `{}`. Juliaup changes an \
-             installation only if it holds `juliaupself.json` and a `bin` folder whose \
-             `{name}` is this executable; checked {}. If `bin/{name}` in your installation \
-             is a symlink to a binary elsewhere, replace the symlink with that binary.",
+             installation only if it holds `juliaupself.json` and a `bin` folder, not a \
+             symlink, whose `{name}` is this executable; checked {}. If `bin/{name}` in \
+             your installation is a symlink to a binary elsewhere, replace the symlink \
+             with that binary.",
             exe.display(),
             checked
                 .iter()
@@ -237,7 +255,7 @@ mod tests {
             let install = root.path().join(".juliaup");
             let exe = installation(&install);
 
-            assert_eq!(find_macos(&exe).unwrap(), install);
+            assert_eq!(find_macos(&exe).unwrap(), resolve_symlinks(&install));
             assert_eq!(find_linux(&exe).unwrap(), resolve_symlinks(&install));
         }
 
@@ -252,7 +270,7 @@ mod tests {
             symlink("../tools/juliaup", install.join("bin/juliaup")).unwrap();
 
             let exe = install.join("bin/juliaup");
-            assert_eq!(find_macos(&exe).unwrap(), install);
+            assert_eq!(find_macos(&exe).unwrap(), resolve_symlinks(&install));
             assert_eq!(find_linux(&exe).unwrap(), resolve_symlinks(&install));
         }
 
@@ -271,19 +289,38 @@ mod tests {
             symlink("../../other/tools/juliaup", install.join("bin/juliaup")).unwrap();
 
             let exe = install.join("bin/juliaup");
-            assert_eq!(find_macos(&exe).unwrap(), install);
+            assert_eq!(find_macos(&exe).unwrap(), resolve_symlinks(&install));
             assert!(find_linux(&exe).is_err());
         }
 
-        // Through a symlinked home, keep the spelling the binary was started by.
+        // A symlinked home or installation folder still identifies the
+        // installation.
         #[test]
-        fn symlinked_home() {
+        fn symlinked_home_and_installation_folder() {
             let root = tempfile::tempdir().unwrap();
-            installation(&root.path().join("real/.juliaup"));
+            let real = root.path().join("real/.juliaup");
+            installation(&real);
             symlink(root.path().join("real"), root.path().join("home")).unwrap();
+            symlink(&real, root.path().join("link")).unwrap();
 
-            let install = root.path().join("home/.juliaup");
-            assert_eq!(find_macos(&install.join("bin/juliaup")).unwrap(), install);
+            for install in [root.path().join("home/.juliaup"), root.path().join("link")] {
+                let exe = install.join("bin/juliaup");
+                assert_eq!(find_macos(&exe).unwrap(), resolve_symlinks(&real));
+            }
+        }
+
+        // `bin` links to a folder that the installer did not create.
+        #[test]
+        fn symlinked_bin_folder() {
+            let root = tempfile::tempdir().unwrap();
+            let install = root.path().join(".juliaup");
+            installation(&install);
+            std::fs::rename(install.join("bin"), root.path().join("bin")).unwrap();
+            symlink(root.path().join("bin"), install.join("bin")).unwrap();
+
+            let exe = install.join("bin/juliaup");
+            assert!(find_macos(&exe).is_err());
+            assert!(find_linux(&exe).is_err());
         }
 
         // `a/bin/juliaup` links to `b/bin/juliaup`, so both qualify.

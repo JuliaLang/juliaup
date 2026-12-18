@@ -206,7 +206,8 @@ mod tests {
     use crate::global_paths::GlobalPaths;
 
     // Link the Juliaup home folder to the install folder, as
-    // `~/.julia/juliaup -> ~/.juliaup` does.
+    // `~/.julia/juliaup -> ~/.juliaup` does, and start juliaup through that
+    // link, as macOS then reports it.
     #[test]
     fn deletes_binaries_when_home_folder_links_to_install() {
         let root = tempfile::tempdir().unwrap();
@@ -221,6 +222,7 @@ mod tests {
         std::fs::create_dir_all(root.path().join(".julia")).unwrap();
         let juliauphome = root.path().join(".julia").join("juliaup");
         std::os::unix::fs::symlink(&install, &juliauphome).unwrap();
+        let exe = juliauphome.join("bin").join("juliaup");
 
         let paths = GlobalPaths {
             juliauphome: juliauphome.clone(),
@@ -228,7 +230,10 @@ mod tests {
             lockfile: juliauphome.join(".juliaup-lock"),
             versiondb: juliauphome.join("versiondb.json"),
             nightliesdb: juliauphome.join("nightlies.json"),
-            juliaupselfhome: Ok(install.clone()),
+            juliaupselfhome: crate::global_paths::find_juliaupselfhome(
+                &exe,
+                &crate::utils::resolve_symlinks(&exe),
+            ),
             juliaupselfexecfolder: dunce::canonicalize(&bin).unwrap(),
         };
 

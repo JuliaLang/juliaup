@@ -203,8 +203,7 @@ pub fn resolve_symlinks(path: &Path) -> PathBuf {
 }
 
 /// Whether `path` lies inside `dir`. Compares resolved paths because either
-/// may be spelled through a symlink: `juliaupselfexecfolder` is resolved
-/// except in the installer, and home folders can sit behind one.
+/// may be spelled through a symlink, such as a home folder.
 fn is_inside_dir(path: &Path, dir: &Path) -> bool {
     resolve_symlinks(path).starts_with(resolve_symlinks(dir))
 }
@@ -227,7 +226,7 @@ pub fn get_channel_link_dir(paths: &GlobalPaths) -> Result<PathBuf> {
             path
         }
         Err(_) => {
-            let mut path = paths.juliaupselfexecfolder.clone();
+            let mut path = paths.juliabinfolder()?;
 
             if let Some(home_dir) = dirs::home_dir() {
                 if !is_inside_dir(&path, &home_dir) {

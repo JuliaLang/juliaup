@@ -659,3 +659,84 @@ fn self_uninstall_refuses_without_identified_installation() {
     );
     assert!(install_bin.join("julialauncher").exists());
 }
+
+/// `~/.juliaup/bin` is a symlink to `~/bin`, which holds an unrelated
+/// `julia`. Juliaup does not own `~/bin`, so self-uninstall and self-update
+/// must refuse.
+#[test]
+fn symlinked_bin_folder_is_not_an_installation() {
+    let env = TestEnv::new();
+    let home = assert_fs::TempDir::new().unwrap();
+    let install = home.path().join(".juliaup");
+    let home_bin = home.path().join("bin");
+    std::fs::create_dir_all(&install).unwrap();
+    std::fs::create_dir_all(&home_bin).unwrap();
+    std::fs::write(install.join("juliaupself.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(&home_bin, install.join("bin")).unwrap();
+    copy_executable(&cargo_bin("juliaup"), &home_bin.join("juliaup"));
+    std::fs::write(home_bin.join("julialauncher"), "launcher").unwrap();
+    std::fs::write(home_bin.join("julia"), "unrelated").unwrap();
+    let server = mock_update_server();
+
+    let juliaup = install.join("bin").join("juliaup");
+    let mut cmd = Command::new(&juliaup);
+    env.apply_env(&mut cmd);
+    cmd.env("HOME", home.path())
+        .args(["self", "uninstall"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(NO_INSTALLATION));
+    self_update(&juliaup, &env, &server)
+        .failure()
+        .stderr(predicate::str::contains(NO_INSTALLATION));
+
+    assert_eq!(
+        std::fs::read_to_string(home_bin.join("julia")).unwrap(),
+        "unrelated"
+    );
+    assert!(install.join("bin").symlink_metadata().unwrap().is_symlink());
+}
+
+/// `install/bin/juliaup` links to `~/tools/juliaup`, next to an unrelated
+/// `~/tools/julia`. The post-update hook may only touch `install/bin`; it
+/// must refuse where the installation cannot be identified (Linux).
+#[test]
+fn post_update_changes_only_the_installation() {
+    let env = TestEnv::new();
+    let root = assert_fs::TempDir::new().unwrap();
+    let install_bin = root.path().join("install").join("bin");
+    let tools = root.path().join("home").join("tools");
+    std::fs::create_dir_all(&install_bin).unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(root.path().join("install").join("juliaupself.json"), "{}").unwrap();
+    copy_executable(&cargo_bin("juliaup"), &tools.join("juliaup"));
+    std::fs::write(tools.join("julialauncher"), "launcher").unwrap();
+    std::fs::write(tools.join("julia"), "unrelated").unwrap();
+    std::os::unix::fs::symlink(tools.join("juliaup"), install_bin.join("juliaup")).unwrap();
+    std::fs::write(install_bin.join("julialauncher"), "launcher").unwrap();
+
+    let mut cmd = Command::new(install_bin.join("juliaup"));
+    env.apply_env(&mut cmd);
+    let assert = cmd
+        .env("HOME", root.path().join("home"))
+        .arg("_post-update")
+        .assert();
+
+    assert!(!tools.join("julia").symlink_metadata().unwrap().is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(tools.join("julia")).unwrap(),
+        "unrelated"
+    );
+    if cfg!(target_os = "macos") {
+        assert.success();
+        assert!(install_bin
+            .join("julia")
+            .symlink_metadata()
+            .unwrap()
+            .is_symlink());
+    } else {
+        assert
+            .failure()
+            .stderr(predicate::str::contains(NO_INSTALLATION));
+    }
+}
