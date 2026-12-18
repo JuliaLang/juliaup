@@ -205,9 +205,10 @@ mod tests {
     use super::*;
     use crate::global_paths::GlobalPaths;
 
-    // Link the Juliaup home folder to the install folder, as
-    // `~/.julia/juliaup -> ~/.juliaup` does, and start juliaup through that
-    // link, as macOS then reports it.
+    // The Juliaup home folder is a symlink to the installation, as with
+    // `~/.julia/juliaup -> ~/.juliaup`, and `exe` is a path through it.
+    // Uninstalling deletes that symlink first, and must still find the
+    // binaries afterwards.
     #[test]
     fn deletes_binaries_when_home_folder_links_to_install() {
         let root = tempfile::tempdir().unwrap();

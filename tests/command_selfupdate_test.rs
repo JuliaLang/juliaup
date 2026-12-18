@@ -698,8 +698,9 @@ fn symlinked_bin_folder_is_not_an_installation() {
 }
 
 /// `install/bin/juliaup` links to `~/tools/juliaup`, next to an unrelated
-/// `~/tools/julia`. The post-update hook may only touch `install/bin`; it
-/// must refuse where the installation cannot be identified (Linux).
+/// `~/tools/julia`. The post-update hook may only touch `install/bin`. Linux
+/// reports only the resolved `~/tools/juliaup`, so there the installation is
+/// unidentified and the hook must fail.
 #[test]
 fn post_update_changes_only_the_installation() {
     let env = TestEnv::new();
