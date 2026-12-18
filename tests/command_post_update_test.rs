@@ -134,3 +134,42 @@ fn post_update_replaces_dangling_julia_symlink() {
         fs::canonicalize(&julialauncher).unwrap()
     );
 }
+
+/// Deleting a file does not require permission to read its metadata. When the
+/// hook cannot tell whether `julia` is a symlink, it must leave it alone.
+#[cfg(target_os = "macos")]
+#[test]
+fn post_update_keeps_julia_with_unreadable_metadata() {
+    let env = TestEnv::new();
+    let install = assert_fs::TempDir::new().unwrap();
+    let bin = install.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(install.path().join("juliaupself.json"), "{}").unwrap();
+    copy_executable(&cargo_bin("juliaup"), &bin.join("juliaup"));
+    fs::write(bin.join("julialauncher"), "launcher").unwrap();
+    let julia = bin.join("julia");
+    fs::write(&julia, "unrelated").unwrap();
+
+    let status = std::process::Command::new("/bin/chmod")
+        .args(["+a", "everyone deny readattr"])
+        .arg(&julia)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        julia.symlink_metadata().unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied,
+        "precondition: the metadata of `julia` should be unreadable"
+    );
+
+    let assert = juliaup(&bin.join("juliaup"), &env)
+        .arg("_post-update")
+        .assert();
+
+    // The ACL still allows reading the content, which differs from the
+    // launcher's.
+    assert_eq!(fs::read_to_string(&julia).unwrap(), "unrelated");
+    assert
+        .success()
+        .stderr(predicates::str::contains("Permission denied"));
+}

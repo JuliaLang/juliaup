@@ -17,7 +17,7 @@ pub fn run_command_post_update(paths: &GlobalPaths) -> Result<()> {
     }
     #[cfg(not(windows))]
     if let Err(e) = restore_symlinks(&bin_path, paths) {
-        eprintln!("Warning: failed to restore Julia symlinks: {e}");
+        eprintln!("Warning: failed to restore Julia symlinks: {e:#}");
     }
 
     Ok(())
@@ -35,22 +35,37 @@ fn restore_symlinks(bin_path: &std::path::Path, paths: &GlobalPaths) -> Result<(
     let launcher_path = bin_path.join("julialauncher");
     if launcher_path.exists() {
         let julia_symlink = bin_path.join("julia");
-        match julia_symlink.symlink_metadata() {
-            // Leave anything but a symlink alone: Juliaup did not create it.
-            Ok(metadata) if !metadata.is_symlink() => eprintln!(
-                "Warning: not replacing `{}`, which is not a symlink.",
-                julia_symlink.display()
-            ),
-            // Missing, or a stale or dangling symlink: recreate it.
-            _ => {
-                let _ = std::fs::remove_file(&julia_symlink);
-                std::os::unix::fs::symlink(&launcher_path, &julia_symlink).with_context(|| {
-                    format!(
-                        "failed to create symlink `{}`.",
-                        julia_symlink.to_string_lossy()
-                    )
+        // Delete only what is known to be a symlink: Juliaup did not create
+        // anything else.
+        let create = match julia_symlink.symlink_metadata() {
+            Ok(metadata) if metadata.is_symlink() => {
+                std::fs::remove_file(&julia_symlink).with_context(|| {
+                    format!("failed to remove symlink `{}`.", julia_symlink.display())
                 })?;
+                true
             }
+            Ok(_) => {
+                eprintln!(
+                    "Warning: not replacing `{}`, which is not a symlink.",
+                    julia_symlink.display()
+                );
+                false
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!("failed to read metadata of `{}`.", julia_symlink.display())
+                })
+            }
+        };
+
+        if create {
+            std::os::unix::fs::symlink(&launcher_path, &julia_symlink).with_context(|| {
+                format!(
+                    "failed to create symlink `{}`.",
+                    julia_symlink.to_string_lossy()
+                )
+            })?;
         }
     }
 
