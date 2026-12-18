@@ -210,3 +210,18 @@ fn command_add_multiple_validates_before_downloading() {
         .success()
         .stdout(predicate::str::contains("1.6.4").not());
 }
+
+#[test]
+fn command_add_hints_to_drop_plus() {
+    let env = TestEnv::new();
+
+    for channel in ["+1.12", "julia +1.12"] {
+        env.juliaup()
+            .args(["add", channel])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(
+                "Drop the `+`: `juliaup add 1.12`, then `julia +1.12`.",
+            ));
+    }
+}
