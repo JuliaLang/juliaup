@@ -14,11 +14,13 @@ use crate::get_juliaup_target;
 use crate::global_paths::GlobalPaths;
 use crate::jsonstructs_versionsdb::JuliaupVersionDB;
 use crate::nightlies_db::{cache_is_fresh, load_nightlies_db, NightliesDb};
-use crate::utils::get_bin_dir;
+use crate::utils::get_channel_link_dir;
 use crate::utils::get_julianightlies_base_url;
 use crate::utils::get_juliaprs_base_url;
 use crate::utils::get_juliaserver_base_url;
 use crate::utils::is_valid_julia_path;
+#[cfg(not(windows))]
+use crate::utils::resolve_symlinks;
 use crate::utils::retry_rename;
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
 use crate::versions_file::load_versions_db;
@@ -892,11 +894,7 @@ pub fn download_version_to_temp(
     // TODO At some point we could put this behind a conditional compile, we know
     // that we don't ship a bundled version for some platforms.
     let full_version_string_of_bundled_version = get_bundled_julia_version();
-    let my_own_path = std::env::current_exe()?;
-    let path_of_bundled_version = my_own_path
-        .parent()
-        .unwrap() // unwrap OK because we can't get a path that does not have a parent
-        .join("BundledJulia");
+    let path_of_bundled_version = paths.juliaupselfexecfolder.join("BundledJulia");
 
     if fullversion == full_version_string_of_bundled_version && path_of_bundled_version.exists() {
         let mut options = fs_extra::dir::CopyOptions::new();
@@ -1831,7 +1829,7 @@ pub fn garbage_collect_versions(
             }
         }
         for channel in channels_to_uninstall {
-            remove_symlink(&format!("julia-{}", channel))?;
+            remove_symlink(&format!("julia-{}", channel), paths)?;
             config_data.installed_channels.remove(&channel);
         }
     }
@@ -1874,9 +1872,11 @@ fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-pub fn remove_symlink(symlink_name: &String) -> Result<()> {
-    let symlink_path = get_bin_dir()
-        .with_context(|| "Failed to retrieve binary directory while trying to remove a symlink.")?
+pub fn remove_symlink(symlink_name: &String, paths: &GlobalPaths) -> Result<()> {
+    let symlink_path = get_channel_link_dir(paths)
+        .with_context(|| {
+            "Failed to retrieve the channel symlink directory while trying to remove a symlink."
+        })?
         .join(symlink_name);
 
     print_juliaup_style(
@@ -2050,8 +2050,9 @@ pub fn create_symlink(
     symlink_name: &String,
     paths: &GlobalPaths,
 ) -> Result<()> {
-    let symlink_folder = get_bin_dir()
-        .with_context(|| "Failed to retrieve binary directory while trying to create a symlink.")?;
+    let symlink_folder = get_channel_link_dir(paths).with_context(|| {
+        "Failed to retrieve the channel symlink directory while trying to create a symlink."
+    })?;
 
     let symlink_path = symlink_folder.join(symlink_name);
     let updating = _remove_symlink(&symlink_path)?;
@@ -2078,7 +2079,12 @@ pub fn create_symlink(
 
     if updating.is_none() {
         if let Ok(path) = std::env::var("PATH") {
-            if !path.split(':').any(|p| Path::new(p) == symlink_folder) {
+            // Compare resolved paths: PATH may reach the folder through a symlink.
+            let resolved_folder = resolve_symlinks(&symlink_folder);
+            if !path
+                .split(':')
+                .any(|p| resolve_symlinks(Path::new(p)) == resolved_folder)
+            {
                 eprintln!(
                 "Symlink {} added in {}. Add this directory to the system PATH to make the command available in your shell.",
                 symlink_name, symlink_folder.display(),
@@ -2095,15 +2101,22 @@ pub fn create_symlink(_: &JuliaupConfigChannel, _: &String, _paths: &GlobalPaths
     Ok(())
 }
 
+/// Quote `word` for the command field of a crontab entry. Cron runs that field
+/// with `/bin/sh`, but first turns each `%` not preceded by `\` into a newline.
 #[cfg(feature = "selfupdate")]
-pub fn install_background_selfupdate(interval: i64) -> Result<()> {
+fn cron_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''")).replace('%', r"\%")
+}
+
+#[cfg(feature = "selfupdate")]
+pub fn install_background_selfupdate(interval: i64, paths: &GlobalPaths) -> Result<()> {
     use itertools::Itertools;
     use std::process::Stdio;
 
-    let own_exe_path = std::env::current_exe()
-        .with_context(|| "Could not determine the path of the running exe.")?;
-
-    let my_own_path = own_exe_path.to_str().unwrap();
+    let juliaup_path = paths
+        .juliaupselfbin()?
+        .join(format!("juliaup{}", std::env::consts::EXE_SUFFIX));
+    let my_own_path = juliaup_path.to_str().unwrap();
 
     match std::env::var("WSL_DISTRO_NAME") {
         // This is the WSL case, where we schedule a Windows task to do the update
@@ -2137,7 +2150,8 @@ pub fn install_background_selfupdate(interval: i64) -> Result<()> {
                 .chain([
                     &format!(
                         "*/{} * * * * {} 4c79c12db1d34bbbab1f6c6f838f423f",
-                        interval, my_own_path
+                        interval,
+                        cron_quote(my_own_path)
                     ),
                     "",
                 ])

@@ -1,4 +1,5 @@
-use anyhow::{anyhow, bail, Context, Result};
+use crate::global_paths::GlobalPaths;
+use anyhow::{bail, Context, Result};
 use console::style;
 use retry::{
     delay::{jitter, Fibonacci},
@@ -195,7 +196,19 @@ pub fn get_juliaprs_base_url() -> Result<Url> {
     Ok(parsed_url)
 }
 
-pub fn get_bin_dir() -> Result<PathBuf> {
+/// `path` with symlinks resolved, or `path` itself if it cannot be resolved,
+/// for example because it does not exist.
+pub fn resolve_symlinks(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Whether `path` lies inside `dir`. Compares resolved paths because either
+/// may be spelled through a symlink, such as a home folder.
+fn is_inside_dir(path: &Path, dir: &Path) -> bool {
+    resolve_symlinks(path).starts_with(resolve_symlinks(dir))
+}
+
+pub fn get_channel_link_dir(paths: &GlobalPaths) -> Result<PathBuf> {
     let entry_sep = if std::env::consts::OS == "windows" {
         ';'
     } else {
@@ -213,14 +226,10 @@ pub fn get_bin_dir() -> Result<PathBuf> {
             path
         }
         Err(_) => {
-            let mut path = std::env::current_exe()
-                .with_context(|| "Could not determine the path of the running exe.")?
-                .parent()
-                .ok_or_else(|| anyhow!("Could not determine parent."))?
-                .to_path_buf();
+            let mut path = paths.juliabinfolder()?;
 
             if let Some(home_dir) = dirs::home_dir() {
-                if !path.starts_with(&home_dir) {
+                if !is_inside_dir(&path, &home_dir) {
                     path = home_dir.join(".local").join("bin");
 
                     if !path.is_absolute() {
@@ -288,6 +297,22 @@ pub fn parse_versionstring(value: &String) -> Result<(String, Version)> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    // Spell the bin folder through a symlinked home, as the installer does
+    // under FreeBSD's `/home -> /usr/home`.
+    #[cfg(unix)]
+    #[test]
+    fn folder_in_symlinked_home_is_inside_home() {
+        let real_home = tempfile::tempdir().unwrap();
+        let links = tempfile::tempdir().unwrap();
+        let home = links.path().join("home");
+        std::os::unix::fs::symlink(real_home.path(), &home).unwrap();
+
+        let bin = home.join(".juliaup").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+
+        assert!(is_inside_dir(&bin, &home));
+    }
 
     // Env-var mutation is process-global; serialise tests that set/remove it.
     static ENV_LOCK: Mutex<()> = Mutex::new(());

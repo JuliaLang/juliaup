@@ -13,6 +13,9 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         utils::{print_juliaup_style, JuliaupMessageType},
     };
 
+    // Identify the installation before asking: uninstalling deletes files in it.
+    paths.juliaupselfbin()?;
+
     let choice = Confirm::new()
         .with_prompt("Do you really want to uninstall Julia?")
         .default(false)
@@ -46,6 +49,20 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         Err(e) => eprintln!(" Failed: {e}."),
     };
 
+    delete_installation(paths)?;
+
+    print_juliaup_style(
+        "Remove",
+        "Juliaup successfully removed.",
+        JuliaupMessageType::Success,
+    );
+
+    Ok(())
+}
+
+/// Delete the Juliaup home folder and the installed binaries.
+#[cfg(feature = "selfupdate")]
+fn delete_installation(paths: &crate::global_paths::GlobalPaths) -> Result<()> {
     eprint!(
         "Deleting Juliaup home folder {}.",
         paths.juliauphome.display()
@@ -55,13 +72,20 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         Err(e) => eprintln!(" Failed: {e}."),
     };
 
-    if paths.juliauphome != paths.juliaupselfhome {
-        let juliaup_binfolder_path = paths.juliaupselfhome.join("bin");
+    let juliaup_binfolder_path = paths.juliaupselfbin()?;
+    let juliaup_config_path = paths.juliaupselfconfig()?;
+    let juliaupselfhome = juliaup_config_path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Could not determine the Juliaup folder."))?;
+
+    // Look for the binaries rather than comparing folders: if the home folder
+    // held the install, deleting it removed them; if it was a symlink to the
+    // install, only the symlink is gone.
+    if juliaup_binfolder_path.exists() {
         let julia_symlink_path = juliaup_binfolder_path.join("julia");
         let julialauncher_path = juliaup_binfolder_path.join("julialauncher");
         let juliaup_path = juliaup_binfolder_path.join("juliaup");
         let juliaupgui_path = juliaup_binfolder_path.join("juliaupgui");
-        let juliaup_config_path = paths.juliaupselfhome.join("juliaupself.json");
 
         eprint!("Deleting julia symlink {}.", julia_symlink_path.display());
         match std::fs::remove_file(&julia_symlink_path) {
@@ -121,23 +145,19 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
                         Err(e) => eprintln!(" Failed: {e}."),
                     };
 
-                    if paths
-                        .juliaupselfhome
+                    if juliaupselfhome
                         .read_dir()
                         .with_context(|| {
                             format!(
                                 "Failed to read Juliaup folder `{}`.",
-                                paths.juliaupselfhome.display()
+                                juliaupselfhome.display()
                             )
                         })?
                         .next()
                         .is_none()
                     {
-                        eprint!(
-                            "Deleting the Juliaup folder {}.",
-                            paths.juliaupselfhome.display()
-                        );
-                        match std::fs::remove_dir(&paths.juliaupselfhome) {
+                        eprint!("Deleting the Juliaup folder {}.", juliaupselfhome.display());
+                        match std::fs::remove_dir(juliaupselfhome) {
                             Ok(_) => eprintln!(" Success."),
                             Err(e) => {
                                 eprintln!(
@@ -148,7 +168,7 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
                     } else {
                         eprintln!(
                             "The Juliaup folder {} is not empty, skipping removal of the entire Juliaup folder.",
-                            paths.juliaupselfhome.display()
+                            juliaupselfhome.display()
                         );
                     }
                 }
@@ -164,12 +184,6 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         }
     }
 
-    print_juliaup_style(
-        "Remove",
-        "Juliaup successfully removed.",
-        JuliaupMessageType::Success,
-    );
-
     Ok(())
 }
 
@@ -184,4 +198,49 @@ This software was built with the intention of distributing it
 through a package manager other than cargo or upstream."
     );
     Ok(())
+}
+
+#[cfg(all(test, unix, feature = "selfupdate"))]
+mod tests {
+    use super::*;
+    use crate::global_paths::GlobalPaths;
+
+    // The Juliaup home folder is a symlink to the installation, as with
+    // `~/.julia/juliaup -> ~/.juliaup`, and `exe` is a path through it.
+    // Uninstalling deletes that symlink first, and must still find the
+    // binaries afterwards.
+    #[test]
+    fn deletes_binaries_when_home_folder_links_to_install() {
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join(".juliaup");
+        let bin = install.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("juliaup"), "").unwrap();
+        std::fs::write(bin.join("julialauncher"), "").unwrap();
+        std::os::unix::fs::symlink("julialauncher", bin.join("julia")).unwrap();
+        std::fs::write(install.join("juliaupself.json"), "{}").unwrap();
+
+        std::fs::create_dir_all(root.path().join(".julia")).unwrap();
+        let juliauphome = root.path().join(".julia").join("juliaup");
+        std::os::unix::fs::symlink(&install, &juliauphome).unwrap();
+        let exe = juliauphome.join("bin").join("juliaup");
+
+        let paths = GlobalPaths {
+            juliauphome: juliauphome.clone(),
+            juliaupconfig: juliauphome.join("juliaup.json"),
+            lockfile: juliauphome.join(".juliaup-lock"),
+            versiondb: juliauphome.join("versiondb.json"),
+            nightliesdb: juliauphome.join("nightlies.json"),
+            juliaupselfhome: crate::global_paths::find_juliaupselfhome(
+                &exe,
+                &crate::utils::resolve_symlinks(&exe),
+            ),
+            juliaupselfexecfolder: dunce::canonicalize(&bin).unwrap(),
+        };
+
+        delete_installation(&paths).unwrap();
+
+        assert!(!bin.exists(), "the bin folder was left behind");
+        assert!(!install.join("juliaupself.json").exists());
+    }
 }
