@@ -355,7 +355,7 @@ fn refresh_from(
         .parent()
         .context("Nightly cache has no parent.")?;
     std::fs::create_dir_all(parent)?;
-    let temp = tempfile::NamedTempFile::new_in(parent)?;
+    let temp = crate::utils::temp_file_replacing(&paths.nightliesdb, parent)?;
     std::fs::write(temp.path(), serde_json::to_vec(&cache)?)?;
     temp.persist(&paths.nightliesdb)
         .context("Failed to replace nightly cache.")?;
