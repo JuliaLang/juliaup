@@ -73,6 +73,9 @@ pub enum Juliaup {
     Info {},
     #[clap(subcommand, name = "self")]
     SelfSubCmd(SelfSubCmd),
+    #[clap(subcommand, name = "server")]
+    /// Manage additional servers to resolve channels against (experimental)
+    ServerSubCmd(ServerSubCmd),
     /// Generate tab-completion scripts for your shell
     Completions {
         #[arg(value_enum, value_name = "SHELL")]
@@ -156,6 +159,29 @@ pub enum SelfSubCmd {
     #[cfg(not(feature = "selfupdate"))]
     /// Uninstall this version of juliaup from the system (UNAVAILABLE)
     Uninstall {},
+}
+
+#[derive(Parser)]
+#[command(styles = cli_styles::get_styles())]
+/// Manage additional servers to resolve channels against (experimental).
+/// The primary server (JULIAUP_SERVER, or the official one) is consulted
+/// first; an added server contributes the channels it defines that no earlier
+/// server does.
+pub enum ServerSubCmd {
+    /// List the servers in the order they are consulted
+    #[clap(alias = "ls")]
+    List {},
+    /// Add a server, or refresh the database of one already added
+    Add {
+        /// Base URL of the server (HTTPS unless it is on localhost)
+        url: String,
+    },
+    /// Remove a server; channels installed from it stay installed
+    #[clap(alias = "rm")]
+    Remove {
+        /// Base URL of the server
+        url: String,
+    },
 }
 
 #[derive(Parser)]

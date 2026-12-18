@@ -14,7 +14,7 @@ use juliaup::nightlies_db::load_nightlies_db;
 use juliaup::operations::is_valid_channel;
 use juliaup::utils::{print_juliaup_style, resolve_julia_binary_path, JuliaupMessageType};
 use juliaup::version_selection::get_auto_channel;
-use juliaup::versions_file::load_versions_db;
+use juliaup::versions_file::load_versions_db_with_servers;
 #[cfg(not(windows))]
 use nix::{
     sys::wait::{waitpid, WaitStatus},
@@ -623,7 +623,7 @@ fn run_app() -> Result<i32> {
     let config_file = load_config_db_lockfree(&paths)
         .with_context(|| "The Julia launcher failed to load a configuration file.")?;
 
-    let versiondb_data = load_versions_db(&paths)
+    let versiondb_data = load_versions_db_with_servers(&paths, &config_file.data.servers)
         .with_context(|| "The Julia launcher failed to load a versions db.")?;
 
     // Parse command line
