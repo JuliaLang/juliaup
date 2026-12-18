@@ -2,6 +2,8 @@
 const lts_major = 1
 const lts_minor = 10
 
+const HTTP_NOT_FOUND = 404
+
 using Pkg
 Pkg.activate(@__DIR__)
 Pkg.instantiate()
@@ -306,7 +308,24 @@ end
 function get_old_versions(db_version, platform, temp_path)
     mkpath(temp_path)
 
-    return nothing
+    url = "https://julialang-s3.julialang.org/juliaup/versiondb/versiondb-$db_version-$platform.json"
+    path = joinpath(temp_path, "versiondb-$db_version-$platform.json")
+    try
+        Downloads.download(url, path)
+    catch err
+        # A platform added since the last update has no db yet, so it needs one.
+        if err isa Downloads.RequestError && err.response.status == HTTP_NOT_FOUND
+            return nothing
+        end
+        rethrow()
+    end
+
+    db = JSON.parsefile(path; dicttype=OrderedDict{String,Any})
+
+    # main_impl sets "Version" on the new dbs only after comparing them with these.
+    delete!(db, "Version")
+
+    return db
 end
 
 function main_impl(temp_path)
@@ -349,9 +368,6 @@ function main_impl(temp_path)
     end
 
     println(stderr, "update_needed = $update_needed")
-
-    # TODO Remove this once things are stable
-    update_needed = true
 
     if update_needed
         new_version = VersionNumber(old_db_version.major, old_db_version.minor, old_db_version.patch + 1)
