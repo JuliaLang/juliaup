@@ -196,6 +196,14 @@ pub fn get_juliaprs_base_url() -> Result<Url> {
     Ok(parsed_url)
 }
 
+/// Whether `path` lies inside `dir`. Compares resolved paths because either
+/// may be spelled through a symlink: `juliaupselfexecfolder` is resolved
+/// except in the installer, and home folders can sit behind one.
+fn is_inside_dir(path: &Path, dir: &Path) -> bool {
+    let resolve = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    resolve(path).starts_with(resolve(dir))
+}
+
 pub fn get_channel_link_dir(paths: &GlobalPaths) -> Result<PathBuf> {
     let entry_sep = if std::env::consts::OS == "windows" {
         ';'
@@ -217,11 +225,7 @@ pub fn get_channel_link_dir(paths: &GlobalPaths) -> Result<PathBuf> {
             let mut path = paths.juliaupselfexecfolder.clone();
 
             if let Some(home_dir) = dirs::home_dir() {
-                // Resolve the home folder because `juliaupselfexecfolder` is resolved.
-                let resolved_home_dir =
-                    dunce::canonicalize(&home_dir).unwrap_or_else(|_| home_dir.clone());
-
-                if !path.starts_with(&resolved_home_dir) {
+                if !is_inside_dir(&path, &home_dir) {
                     path = home_dir.join(".local").join("bin");
 
                     if !path.is_absolute() {
@@ -289,6 +293,22 @@ pub fn parse_versionstring(value: &String) -> Result<(String, Version)> {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    // Spell the bin folder through a symlinked home, as the installer does
+    // under FreeBSD's `/home -> /usr/home`.
+    #[cfg(unix)]
+    #[test]
+    fn folder_in_symlinked_home_is_inside_home() {
+        let real_home = tempfile::tempdir().unwrap();
+        let links = tempfile::tempdir().unwrap();
+        let home = links.path().join("home");
+        std::os::unix::fs::symlink(real_home.path(), &home).unwrap();
+
+        let bin = home.join(".juliaup").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+
+        assert!(is_inside_dir(&bin, &home));
+    }
 
     // Env-var mutation is process-global; serialise tests that set/remove it.
     static ENV_LOCK: Mutex<()> = Mutex::new(());

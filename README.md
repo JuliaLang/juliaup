@@ -206,8 +206,8 @@ Juliaup creates these channel symlinks in the directory returned by
 `JULIAUP_BIN_DIR` when that environment variable is set. If `JULIAUP_BIN_DIR`
 contains multiple entries separated like `PATH`, Juliaup uses the first entry.
 When `JULIAUP_BIN_DIR` is not set, Juliaup uses the directory containing the
-running `juliaup` executable if that directory is inside the user's home
-directory; otherwise it uses `~/.local/bin`.
+running `juliaup` executable, with symlinks resolved, if that directory is
+inside the user's home directory; otherwise it uses `~/.local/bin`.
 
 ## Overrides
 
