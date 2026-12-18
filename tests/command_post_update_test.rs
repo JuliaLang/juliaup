@@ -171,5 +171,5 @@ fn post_update_keeps_julia_with_unreadable_metadata() {
     assert_eq!(fs::read_to_string(&julia).unwrap(), "unrelated");
     assert
         .success()
-        .stderr(predicates::str::contains("Permission denied"));
+        .stderr(predicates::str::contains("julia`: Permission denied"));
 }

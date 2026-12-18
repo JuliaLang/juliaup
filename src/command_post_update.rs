@@ -40,7 +40,7 @@ fn restore_symlinks(bin_path: &std::path::Path, paths: &GlobalPaths) -> Result<(
         let create = match julia_symlink.symlink_metadata() {
             Ok(metadata) if metadata.is_symlink() => {
                 std::fs::remove_file(&julia_symlink).with_context(|| {
-                    format!("failed to remove symlink `{}`.", julia_symlink.display())
+                    format!("failed to remove symlink `{}`", julia_symlink.display())
                 })?;
                 true
             }
@@ -54,7 +54,7 @@ fn restore_symlinks(bin_path: &std::path::Path, paths: &GlobalPaths) -> Result<(
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
             Err(e) => {
                 return Err(e).with_context(|| {
-                    format!("failed to read metadata of `{}`.", julia_symlink.display())
+                    format!("failed to read metadata of `{}`", julia_symlink.display())
                 })
             }
         };
@@ -62,7 +62,7 @@ fn restore_symlinks(bin_path: &std::path::Path, paths: &GlobalPaths) -> Result<(
         if create {
             std::os::unix::fs::symlink(&launcher_path, &julia_symlink).with_context(|| {
                 format!(
-                    "failed to create symlink `{}`.",
+                    "failed to create symlink `{}`",
                     julia_symlink.to_string_lossy()
                 )
             })?;
@@ -70,7 +70,7 @@ fn restore_symlinks(bin_path: &std::path::Path, paths: &GlobalPaths) -> Result<(
     }
 
     let config_file = load_config_db(paths, None)
-        .with_context(|| "Failed to load configuration db while restoring symlinks.")?;
+        .with_context(|| "Failed to load configuration db while restoring symlinks")?;
     if config_file.data.settings.create_channel_symlinks {
         for (channel_name, channel) in &config_file.data.installed_channels {
             create_symlink(channel, &format!("julia-{}", channel_name), paths)?;
