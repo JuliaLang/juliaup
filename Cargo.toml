@@ -104,6 +104,9 @@ tiny_http = "0.12"
 tar = "0.4"
 flate2 = "1"
 
+[target.'cfg(not(windows))'.dev-dependencies]
+nix = { version = "0.31", features = ["process", "pthread", "signal"] }
+
 [features]
 selfupdate = []
 windowsstore = []
