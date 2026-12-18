@@ -117,22 +117,37 @@ where
             })?
             .path();
     }
+    move_into_place(&source, dst)
+}
+
+/// Moves the directory `source` to `dst`. A non-empty `dst` is moved aside
+/// first and restored if the move fails. Renames are retried because
+/// antivirus scanners on Windows briefly lock freshly extracted files.
+#[cfg(not(target_os = "freebsd"))]
+fn move_into_place(source: &Path, dst: &Path) -> Result<()> {
+    // An empty `dst` holds nothing to restore. Remove it, because Windows
+    // cannot rename onto an existing directory.
+    if std::fs::read_dir(dst).is_ok_and(|mut entries| entries.next().is_none()) {
+        std::fs::remove_dir(dst)
+            .with_context(|| format!("Failed to remove empty directory '{}'.", dst.display()))?;
+    }
+
     if dst.exists() {
         // Move the existing installation aside so we can restore it on failure.
         let backup = tempfile::Builder::new()
             .prefix(".juliaup-backup-")
             .tempdir_in(dst.parent().unwrap_or_else(|| Path::new("..")))?;
         let backup_path = backup.path().join("old");
-        std::fs::rename(dst, &backup_path).with_context(|| {
+        retry_rename(dst, &backup_path).with_context(|| {
             format!(
                 "Failed to back up existing directory '{}' before update.",
                 dst.display()
             )
         })?;
 
-        if let Err(e) = std::fs::rename(&source, dst) {
+        if let Err(e) = retry_rename(source, dst) {
             // Restore the previous installation.
-            if let Err(restore_err) = std::fs::rename(&backup_path, dst) {
+            if let Err(restore_err) = retry_rename(&backup_path, dst) {
                 bail!(
                     "Failed to install to '{}': {:#}. \
                      Additionally, restoring the previous installation failed: {:#}. \
@@ -152,7 +167,7 @@ where
         }
         // Success — backup is cleaned up automatically when `backup` is dropped.
     } else {
-        std::fs::rename(&source, dst)
+        retry_rename(source, dst)
             .with_context(|| format!("Failed to move extracted archive to '{}'", dst.display()))?;
     }
     Ok(())
@@ -3633,6 +3648,32 @@ mod tests {
         assert!(err.to_string().contains("late download failure"));
         assert!(dst.path().join("keep").exists());
         assert!(!dst.path().join("file").exists());
+        Ok(())
+    }
+
+    // A missing source makes the final rename fail, which exposes whether
+    // `move_into_place` took a backup of `dst`.
+    #[cfg(not(target_os = "freebsd"))]
+    #[test]
+    fn move_into_place_takes_no_backup_of_empty_dst() -> Result<()> {
+        let parent = tempfile::TempDir::new()?;
+        let dst = parent.path().join("dst");
+        std::fs::create_dir(&dst)?;
+        let err = move_into_place(&parent.path().join("missing"), &dst).unwrap_err();
+        assert!(!format!("{err:#}").contains("restored"), "{err:#}");
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "freebsd"))]
+    #[test]
+    fn move_into_place_restores_non_empty_dst_on_failure() -> Result<()> {
+        let parent = tempfile::TempDir::new()?;
+        let dst = parent.path().join("dst");
+        std::fs::create_dir(&dst)?;
+        std::fs::write(dst.join("keep"), "old installation")?;
+        let err = move_into_place(&parent.path().join("missing"), &dst).unwrap_err();
+        assert!(format!("{err:#}").contains("restored"), "{err:#}");
+        assert_eq!(std::fs::read(dst.join("keep"))?, b"old installation");
         Ok(())
     }
 
