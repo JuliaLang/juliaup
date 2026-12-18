@@ -21,6 +21,7 @@ use nix::{
     unistd::{fork, ForkResult},
 };
 use normpath::PathExt;
+use std::ffi::OsString;
 #[cfg(not(windows))]
 use std::os::unix::process::CommandExt;
 #[cfg(windows)]
@@ -143,21 +144,21 @@ fn is_interactive() -> bool {
     }
 
     // Even with TTY available, check if Julia is being invoked in a non-interactive way
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<OsString> = std::env::args_os().collect();
 
     // Skip the first argument (program name) and any channel specification (+channel)
     let mut julia_args = args.iter().skip(1);
 
     // Skip channel specification if present
     if let Some(first_arg) = julia_args.clone().next() {
-        if first_arg.starts_with('+') {
+        if first_arg.to_string_lossy().starts_with('+') {
             julia_args.next(); // consume the +channel argument
         }
     }
 
     // Check for non-interactive usage patterns
     for arg in julia_args {
-        match arg.as_str() {
+        match arg.to_string_lossy().as_ref() {
             // Expression evaluation is non-interactive
             "-e" | "--eval" | "-E" | "--print" => return false,
             // Reading from stdin pipe is non-interactive
@@ -175,7 +176,7 @@ fn is_interactive() -> bool {
             filename
                 if !filename.starts_with('-')
                     && !filename.is_empty()
-                    && std::path::Path::new(filename).exists() =>
+                    && std::path::Path::new(arg).exists() =>
             {
                 return false;
             }
@@ -628,14 +629,21 @@ fn run_app() -> Result<i32> {
 
     // Parse command line
     let mut channel_from_cmd_line: Option<String> = None;
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<OsString> = std::env::args_os().collect();
     if args.len() > 1 {
-        let first_arg = &args[1];
+        // A non-UTF-8 channel name becomes U+FFFD here and fails the channel lookup
+        let first_arg = args[1].to_string_lossy();
 
         if let Some(stripped) = first_arg.strip_prefix('+') {
             channel_from_cmd_line = Some(stripped.to_string());
         }
     }
+
+    // Manifest detection parses UTF-8; it does not find a non-UTF-8 project path
+    let utf8_args: Vec<String> = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
 
     let (julia_channel_to_use, juliaup_channel_source) =
         if let Some(channel) = channel_from_cmd_line {
@@ -645,7 +653,7 @@ fn run_app() -> Result<i32> {
         } else if let Ok(Some(channel)) = get_override_channel(&config_file) {
             (channel, JuliaupChannelSource::Override)
         } else if let Ok(Some(channel)) = get_auto_channel(
-            &args,
+            &utf8_args,
             &versiondb_data,
             || load_nightlies_db(&paths),
             config_file.data.settings.manifest_version_detect,
@@ -674,14 +682,14 @@ fn run_app() -> Result<i32> {
         )
     })?;
 
-    let mut new_args: Vec<String> = Vec::new();
+    let mut new_args: Vec<OsString> = Vec::new();
 
     for i in julia_args {
-        new_args.push(i);
+        new_args.push(i.into());
     }
 
     for (i, v) in args.iter().skip(1).enumerate() {
-        if i > 0 || !v.starts_with('+') {
+        if i > 0 || !v.to_string_lossy().starts_with('+') {
             new_args.push(v.clone());
         }
     }
