@@ -19,6 +19,7 @@ use crate::utils::get_julianightlies_base_url;
 use crate::utils::get_juliaprs_base_url;
 use crate::utils::get_juliaserver_base_url;
 use crate::utils::is_valid_julia_path;
+use crate::utils::resolve_symlinks;
 use crate::utils::retry_rename;
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
 use crate::versions_file::load_versions_db;
@@ -2077,7 +2078,12 @@ pub fn create_symlink(
 
     if updating.is_none() {
         if let Ok(path) = std::env::var("PATH") {
-            if !path.split(':').any(|p| Path::new(p) == symlink_folder) {
+            // Compare resolved paths: PATH may reach the folder through a symlink.
+            let resolved_folder = resolve_symlinks(&symlink_folder);
+            if !path
+                .split(':')
+                .any(|p| resolve_symlinks(Path::new(p)) == resolved_folder)
+            {
                 eprintln!(
                 "Symlink {} added in {}. Add this directory to the system PATH to make the command available in your shell.",
                 symlink_name, symlink_folder.display(),
@@ -2094,12 +2100,21 @@ pub fn create_symlink(_: &JuliaupConfigChannel, _: &String, _paths: &GlobalPaths
     Ok(())
 }
 
+/// Quote `word` for the command field of a crontab entry. Cron runs that field
+/// with `/bin/sh`, but first turns each `%` not preceded by `\` into a newline.
+#[cfg(feature = "selfupdate")]
+fn cron_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''")).replace('%', r"\%")
+}
+
 #[cfg(feature = "selfupdate")]
 pub fn install_background_selfupdate(interval: i64, paths: &GlobalPaths) -> Result<()> {
     use itertools::Itertools;
     use std::process::Stdio;
 
-    let juliaup_path = paths.juliaupselfexec();
+    let juliaup_path = paths
+        .juliaupselfbin()
+        .join(format!("juliaup{}", std::env::consts::EXE_SUFFIX));
     let my_own_path = juliaup_path.to_str().unwrap();
 
     match std::env::var("WSL_DISTRO_NAME") {
@@ -2134,7 +2149,8 @@ pub fn install_background_selfupdate(interval: i64, paths: &GlobalPaths) -> Resu
                 .chain([
                     &format!(
                         "*/{} * * * * {} 4c79c12db1d34bbbab1f6c6f838f423f",
-                        interval, my_own_path
+                        interval,
+                        cron_quote(my_own_path)
                     ),
                     "",
                 ])

@@ -10,6 +10,8 @@ pub struct GlobalPaths {
     pub nightliesdb: PathBuf,
     #[cfg(feature = "selfupdate")]
     pub juliaupselfconfig: PathBuf,
+    /// The folder of the running binary, with symlinks resolved. Sibling
+    /// binaries are looked up here.
     pub juliaupselfexecfolder: PathBuf,
 }
 
@@ -20,6 +22,15 @@ impl GlobalPaths {
     pub fn juliaupselfexec(&self) -> PathBuf {
         self.juliaupselfexecfolder
             .join(format!("juliaup{}", std::env::consts::EXE_SUFFIX))
+    }
+
+    /// The `bin` folder that the installer created next to `juliaupself.json`.
+    /// Self-update replaces it wholesale and self-uninstall empties it, so
+    /// they use this rather than `juliaupselfexecfolder`, which lies elsewhere
+    /// when `bin/juliaup` is a symlink into another folder.
+    #[cfg(feature = "selfupdate")]
+    pub fn juliaupselfbin(&self) -> PathBuf {
+        self.juliaupselfconfig.with_file_name("bin")
     }
 }
 
@@ -68,7 +79,7 @@ pub fn get_paths() -> Result<GlobalPaths> {
 
     // Resolve symlinks so that a `julia` symlink in another folder still
     // finds `juliaup` next to the real `julialauncher`.
-    let canonicalized = dunce::canonicalize(&my_own_path).unwrap_or(my_own_path);
+    let canonicalized = crate::utils::resolve_symlinks(&my_own_path);
 
     let juliaupselfexecfolder = canonicalized
         .parent()

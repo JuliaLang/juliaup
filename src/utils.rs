@@ -196,12 +196,17 @@ pub fn get_juliaprs_base_url() -> Result<Url> {
     Ok(parsed_url)
 }
 
+/// `path` with symlinks resolved, or `path` itself if it cannot be resolved,
+/// for example because it does not exist.
+pub fn resolve_symlinks(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Whether `path` lies inside `dir`. Compares resolved paths because either
 /// may be spelled through a symlink: `juliaupselfexecfolder` is resolved
 /// except in the installer, and home folders can sit behind one.
 fn is_inside_dir(path: &Path, dir: &Path) -> bool {
-    let resolve = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    resolve(path).starts_with(resolve(dir))
+    resolve_symlinks(path).starts_with(resolve_symlinks(dir))
 }
 
 pub fn get_channel_link_dir(paths: &GlobalPaths) -> Result<PathBuf> {

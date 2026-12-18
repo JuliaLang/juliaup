@@ -387,3 +387,132 @@ fn self_update_missing_tarball() {
 
     drop(server);
 }
+
+/// Self-update replaces the install's `bin` folder wholesale. When
+/// `bin/juliaup` is a symlink into another folder, that folder is not
+/// Juliaup's to replace.
+#[test]
+fn self_update_keeps_folder_behind_symlinked_juliaup() {
+    let env = TestEnv::new();
+    let install = assert_fs::TempDir::new().unwrap();
+    let bin = install.path().join("bin");
+    let tools = install.path().join("tools");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&tools).unwrap();
+
+    copy_executable(&cargo_bin("juliaup"), &tools.join("juliaup"));
+    std::os::unix::fs::symlink("../tools/juliaup", bin.join("juliaup")).unwrap();
+    let unrelated = tools.join("unrelated");
+    std::fs::write(&unrelated, "not Juliaup's").unwrap();
+    std::fs::write(install.path().join("juliaupself.json"), "{}").unwrap();
+
+    let bundled_db_version = juliaup::get_bundled_dbversion().unwrap().to_string();
+    let tarball = build_juliaup_tarball(&cargo_bin("juliaup"), &cargo_bin("julia"));
+    let server = MockServer::start(bundled_db_version, "999.0.0".to_string(), Some(tarball));
+
+    let mut cmd = Command::new(bin.join("juliaup"));
+    env.apply_env(&mut cmd);
+    cmd.env("JULIAUP_SERVER", &server.base_url)
+        .env("JULIAUP_NIGHTLY_SERVER", &server.base_url)
+        .args(["self", "update"])
+        .assert()
+        .success();
+
+    assert!(
+        unrelated.exists(),
+        "self-update deleted a file outside the install's bin folder"
+    );
+    assert!(
+        bin.join("julialauncher").exists(),
+        "self-update did not install into the bin folder"
+    );
+
+    drop(server);
+}
+
+const CRON_TASK_GUID: &str = "4c79c12db1d34bbbab1f6c6f838f423f";
+
+/// Turn a crontab command field into what cron passes to `/bin/sh`: cron
+/// replaces `\%` by `%` and cuts the command at an unescaped `%`.
+fn cron_command_for_shell(field: &str) -> String {
+    let mut command = String::new();
+    let mut chars = field.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'%') => {
+                command.push('%');
+                chars.next();
+            }
+            '%' => panic!("unescaped `%` in crontab command `{field}`"),
+            _ => command.push(c),
+        }
+    }
+    command
+}
+
+/// The background self-update runs `juliaup` from a crontab entry. Reach the
+/// install through a symlinked home whose resolved name holds a space and a
+/// `%`, both of which the crontab entry must quote.
+#[test]
+fn background_selfupdate_quotes_juliaup_path_for_cron() {
+    let env = TestEnv::new();
+    let root = assert_fs::TempDir::new().unwrap();
+
+    let real_home = root.path().join("real home 50%");
+    let home = root.path().join("home");
+    std::fs::create_dir_all(real_home.join(".juliaup").join("bin")).unwrap();
+    std::os::unix::fs::symlink(&real_home, &home).unwrap();
+    let juliaup_exe = home.join(".juliaup").join("bin").join("juliaup");
+    copy_executable(&cargo_bin("juliaup"), &juliaup_exe);
+    std::fs::write(home.join(".juliaup").join("juliaupself.json"), "{}").unwrap();
+
+    // A stand-in `crontab` that lists an empty table and records the new one.
+    // It is written elsewhere and copied into place by `cp`, so that no other
+    // test's child process can hold it open for writing when it runs.
+    let mock_bin = root.path().join("mockbin");
+    std::fs::create_dir_all(&mock_bin).unwrap();
+    let captured = root.path().join("crontab.txt");
+    let script = root.path().join("crontab.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = \"-l\" ] && exit 0\ncat > '{}'\n",
+            captured.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    copy_executable(&script, &mock_bin.join("crontab"));
+
+    let mut cmd = Command::new(&juliaup_exe);
+    env.apply_env(&mut cmd);
+    cmd.env("HOME", &home)
+        .env("PATH", format!("{}:/usr/bin:/bin", mock_bin.display()))
+        .env_remove("WSL_DISTRO_NAME")
+        .args(["config", "backgroundselfupdateinterval", "10"])
+        .assert()
+        .success();
+
+    let crontab = std::fs::read_to_string(&captured).unwrap();
+    let entry = crontab
+        .lines()
+        .find(|line| line.contains(CRON_TASK_GUID))
+        .unwrap_or_else(|| panic!("no juliaup entry in crontab:\n{crontab}"));
+    let field = entry.splitn(6, ' ').nth(5).unwrap();
+    let command = cron_command_for_shell(field);
+
+    let words = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("set -- {command}; printf '%s\\n' \"$@\""))
+        .output()
+        .unwrap();
+    let words = String::from_utf8(words.stdout).unwrap();
+    let words: Vec<&str> = words.lines().collect();
+
+    assert_eq!(words.len(), 2, "shell split `{command}` into {words:?}");
+    assert_eq!(
+        std::fs::canonicalize(words[0]).unwrap(),
+        std::fs::canonicalize(&juliaup_exe).unwrap()
+    );
+    assert_eq!(words[1], CRON_TASK_GUID);
+}

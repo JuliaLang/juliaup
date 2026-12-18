@@ -26,7 +26,7 @@ pub fn run_command_config_modifypath(
 
             if value {
                 add_binfolder_to_path_in_shell_scripts(
-                    &paths.juliaupselfexecfolder,
+                    &paths.juliaupselfbin(),
                     &paths.juliauphome,
                 )?;
             } else {

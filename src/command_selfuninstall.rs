@@ -46,11 +46,20 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         Err(e) => eprintln!(" Failed: {e}."),
     };
 
-    // Resolve symlinks because `juliaupselfhome` below derives from the
-    // resolved `juliaupselfexecfolder`. Do it before the folder is deleted.
-    let resolved_juliauphome =
-        dunce::canonicalize(&paths.juliauphome).unwrap_or_else(|_| paths.juliauphome.clone());
+    delete_installation(paths)?;
 
+    print_juliaup_style(
+        "Remove",
+        "Juliaup successfully removed.",
+        JuliaupMessageType::Success,
+    );
+
+    Ok(())
+}
+
+/// Delete the Juliaup home folder and the installed binaries.
+#[cfg(feature = "selfupdate")]
+fn delete_installation(paths: &crate::global_paths::GlobalPaths) -> Result<()> {
     eprint!(
         "Deleting Juliaup home folder {}.",
         paths.juliauphome.display()
@@ -60,13 +69,16 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         Err(e) => eprintln!(" Failed: {e}."),
     };
 
+    let juliaup_binfolder_path = paths.juliaupselfbin();
     let juliaupselfhome = paths
-        .juliaupselfexecfolder
+        .juliaupselfconfig
         .parent()
-        .ok_or_else(|| anyhow::anyhow!("Could not determine parent of own executable folder."))?;
+        .ok_or_else(|| anyhow::anyhow!("Could not determine the Juliaup folder."))?;
 
-    if resolved_juliauphome != juliaupselfhome {
-        let juliaup_binfolder_path = paths.juliaupselfexecfolder.clone();
+    // Look for the binaries rather than comparing folders: if the home folder
+    // held the install, deleting it removed them; if it was a symlink to the
+    // install, only the symlink is gone.
+    if juliaup_binfolder_path.exists() {
         let julia_symlink_path = juliaup_binfolder_path.join("julia");
         let julialauncher_path = juliaup_binfolder_path.join("julialauncher");
         let juliaup_path = juliaup_binfolder_path.join("juliaup");
@@ -170,12 +182,6 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         }
     }
 
-    print_juliaup_style(
-        "Remove",
-        "Juliaup successfully removed.",
-        JuliaupMessageType::Success,
-    );
-
     Ok(())
 }
 
@@ -190,4 +196,43 @@ This software was built with the intention of distributing it
 through a package manager other than cargo or upstream."
     );
     Ok(())
+}
+
+#[cfg(all(test, unix, feature = "selfupdate"))]
+mod tests {
+    use super::*;
+    use crate::global_paths::GlobalPaths;
+
+    // Link the Juliaup home folder to the install folder, as
+    // `~/.julia/juliaup -> ~/.juliaup` does.
+    #[test]
+    fn deletes_binaries_when_home_folder_links_to_install() {
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join(".juliaup");
+        let bin = install.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("juliaup"), "").unwrap();
+        std::fs::write(bin.join("julialauncher"), "").unwrap();
+        std::os::unix::fs::symlink("julialauncher", bin.join("julia")).unwrap();
+        std::fs::write(install.join("juliaupself.json"), "{}").unwrap();
+
+        std::fs::create_dir_all(root.path().join(".julia")).unwrap();
+        let juliauphome = root.path().join(".julia").join("juliaup");
+        std::os::unix::fs::symlink(&install, &juliauphome).unwrap();
+
+        let paths = GlobalPaths {
+            juliauphome: juliauphome.clone(),
+            juliaupconfig: juliauphome.join("juliaup.json"),
+            lockfile: juliauphome.join(".juliaup-lock"),
+            versiondb: juliauphome.join("versiondb.json"),
+            nightliesdb: juliauphome.join("nightlies.json"),
+            juliaupselfconfig: install.join("juliaupself.json"),
+            juliaupselfexecfolder: dunce::canonicalize(&bin).unwrap(),
+        };
+
+        delete_installation(&paths).unwrap();
+
+        assert!(!bin.exists(), "the bin folder was left behind");
+        assert!(!install.join("juliaupself.json").exists());
+    }
 }
