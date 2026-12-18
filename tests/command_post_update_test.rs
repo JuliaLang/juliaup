@@ -65,7 +65,12 @@ fn post_update_restores_julia_symlink() {
         julia.symlink_metadata().is_ok(),
         "julia symlink should be restored by post-update"
     );
-    assert_eq!(fs::read_link(&julia).unwrap(), julialauncher_exe);
+    // Compare resolved paths because the hook links to the launcher in the
+    // resolved bin folder, and macOS's temp folder sits behind a symlink.
+    assert_eq!(
+        fs::canonicalize(&julia).unwrap(),
+        fs::canonicalize(&julialauncher_exe).unwrap()
+    );
 
     // And julia must actually run via the restored symlink.
     let mut julia_cmd = Command::new(&julia);
