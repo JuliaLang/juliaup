@@ -292,9 +292,10 @@ fn read_config_db(paths: &GlobalPaths) -> Result<JuliaupReadonlyConfigFile> {
     let selfconfig: JuliaupSelfConfig;
     #[cfg(feature = "selfupdate")]
     {
+        let juliaupselfconfig = paths.juliaupselfconfig()?;
         selfconfig = match std::fs::OpenOptions::new()
             .read(true)
-            .open(&paths.juliaupselfconfig)
+            .open(&juliaupselfconfig)
         {
             Ok(file) => {
                 let reader = BufReader::new(&file);
@@ -302,13 +303,13 @@ fn read_config_db(paths: &GlobalPaths) -> Result<JuliaupReadonlyConfigFile> {
                 serde_json::from_reader(reader).with_context(|| {
                     format!(
                         "Failed to parse self configuration file '{:?}' for reading.",
-                        paths.juliaupselfconfig
+                        juliaupselfconfig
                     )
                 })?
             }
             Err(error) => bail!(
                 "Could not open self configuration file {:?}: {:?}",
-                paths.juliaupselfconfig,
+                juliaupselfconfig,
                 error
             ),
         };
@@ -532,14 +533,15 @@ pub fn load_mut_config_db(paths: &GlobalPaths) -> Result<JuliaupConfigFile> {
     let self_data: JuliaupSelfConfig;
     #[cfg(feature = "selfupdate")]
     {
+        let juliaupselfconfig = paths.juliaupselfconfig()?;
         self_file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(&paths.juliaupselfconfig)
+            .open(&juliaupselfconfig)
             .with_context(|| {
                 format!(
                     "Failed to open juliaup self config file `{}`.",
-                    paths.juliaupselfconfig.display()
+                    juliaupselfconfig.display()
                 )
             })?;
 
@@ -548,7 +550,7 @@ pub fn load_mut_config_db(paths: &GlobalPaths) -> Result<JuliaupConfigFile> {
         self_data = serde_json::from_reader(reader).with_context(|| {
             format!(
                 "Failed to parse self configuration file '{:?}' for reading.",
-                paths.juliaupselfconfig
+                juliaupselfconfig
             )
         })?
     }
@@ -657,11 +659,12 @@ pub fn save_config_db(
 
     #[cfg(feature = "selfupdate")]
     {
+        let juliaupselfconfig = paths.juliaupselfconfig()?;
         // Use the same atomic write pattern for the self config file
-        let self_config_dir = paths.juliaupselfconfig.parent().ok_or_else(|| {
+        let self_config_dir = juliaupselfconfig.parent().ok_or_else(|| {
             anyhow!(
                 "Self config file path `{}` has no parent directory.",
-                paths.juliaupselfconfig.display()
+                juliaupselfconfig.display()
             )
         })?;
 
@@ -676,21 +679,21 @@ pub fn save_config_db(
             .with_context(|| {
                 format!(
                     "Failed to write self configuration data for `{}` to temporary file.",
-                    paths.juliaupselfconfig.display()
+                    juliaupselfconfig.display()
                 )
             })?;
 
         temp_self_file.flush().with_context(|| {
             format!(
                 "Failed to flush temporary self configuration data for `{}`.",
-                paths.juliaupselfconfig.display()
+                juliaupselfconfig.display()
             )
         })?;
 
         temp_self_file.as_file().sync_all().with_context(|| {
             format!(
                 "Failed to sync temporary self configuration data for `{}` to disk.",
-                paths.juliaupselfconfig.display()
+                juliaupselfconfig.display()
             )
         })?;
 
@@ -716,10 +719,10 @@ pub fn save_config_db(
             let _ = mem::replace(&mut juliaup_config_file.self_file, dummy);
         }
 
-        persist_atomically(temp_self_file, &paths.juliaupselfconfig).with_context(|| {
+        persist_atomically(temp_self_file, &juliaupselfconfig).with_context(|| {
             format!(
                 "Failed to persist self configuration file `{}`.",
-                paths.juliaupselfconfig.display()
+                juliaupselfconfig.display()
             )
         })?;
 
@@ -729,11 +732,11 @@ pub fn save_config_db(
             juliaup_config_file.self_file = std::fs::OpenOptions::new()
                 .read(true)
                 .write(true)
-                .open(&paths.juliaupselfconfig)
+                .open(&juliaupselfconfig)
                 .with_context(|| {
                     format!(
                         "Failed to reopen self configuration file `{}` after save.",
-                        paths.juliaupselfconfig.display()
+                        juliaupselfconfig.display()
                     )
                 })?;
         }

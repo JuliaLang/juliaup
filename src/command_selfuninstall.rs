@@ -13,6 +13,9 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         utils::{print_juliaup_style, JuliaupMessageType},
     };
 
+    // Identify the installation before asking: uninstalling deletes files in it.
+    paths.juliaupselfbin()?;
+
     let choice = Confirm::new()
         .with_prompt("Do you really want to uninstall Julia?")
         .default(false)
@@ -69,9 +72,9 @@ fn delete_installation(paths: &crate::global_paths::GlobalPaths) -> Result<()> {
         Err(e) => eprintln!(" Failed: {e}."),
     };
 
-    let juliaup_binfolder_path = paths.juliaupselfbin();
-    let juliaupselfhome = paths
-        .juliaupselfconfig
+    let juliaup_binfolder_path = paths.juliaupselfbin()?;
+    let juliaup_config_path = paths.juliaupselfconfig()?;
+    let juliaupselfhome = juliaup_config_path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("Could not determine the Juliaup folder."))?;
 
@@ -83,7 +86,6 @@ fn delete_installation(paths: &crate::global_paths::GlobalPaths) -> Result<()> {
         let julialauncher_path = juliaup_binfolder_path.join("julialauncher");
         let juliaup_path = juliaup_binfolder_path.join("juliaup");
         let juliaupgui_path = juliaup_binfolder_path.join("juliaupgui");
-        let juliaup_config_path = paths.juliaupselfconfig.clone();
 
         eprint!("Deleting julia symlink {}.", julia_symlink_path.display());
         match std::fs::remove_file(&julia_symlink_path) {
@@ -226,7 +228,7 @@ mod tests {
             lockfile: juliauphome.join(".juliaup-lock"),
             versiondb: juliauphome.join("versiondb.json"),
             nightliesdb: juliauphome.join("nightlies.json"),
-            juliaupselfconfig: install.join("juliaupself.json"),
+            juliaupselfhome: Ok(install.clone()),
             juliaupselfexecfolder: dunce::canonicalize(&bin).unwrap(),
         };
 

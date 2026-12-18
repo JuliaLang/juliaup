@@ -10,6 +10,9 @@ pub fn run_command_selfupdate(paths: &GlobalPaths) -> Result<()> {
     use crate::{get_juliaup_target, get_own_version};
     use anyhow::bail;
 
+    // The update replaces this folder wholesale.
+    let juliaupselfbin = paths.juliaupselfbin()?;
+
     // Refresh the version catalog without polling nightly/PR builds.
     update_version_db(&None, false, paths).with_context(|| "Failed to update versions db.")?;
 
@@ -106,23 +109,11 @@ pub fn run_command_selfupdate(paths: &GlobalPaths) -> Result<()> {
             version, juliaup_channel
         );
 
-        // The update replaces this folder wholesale. Loading the configuration
-        // above required `juliaupself.json` next to it; require `juliaup` in
-        // it as well before deleting whatever else it holds.
-        let juliaupselfbin = paths.juliaupselfbin();
-        let installed_juliaup =
-            juliaupselfbin.join(format!("juliaup{}", std::env::consts::EXE_SUFFIX));
-        if installed_juliaup.symlink_metadata().is_err() {
-            bail!(
-                "Refusing to update `{}`: it does not contain `juliaup`.",
-                juliaupselfbin.display()
-            );
-        }
-
         download_extract_sans_parent(new_juliaup_url.as_ref(), &juliaupselfbin, 0)?;
 
         // Only warn: the new binaries are already in place, so the update succeeded.
-        if let Err(e) = std::process::Command::new(&installed_juliaup)
+        let new_juliaup = juliaupselfbin.join(format!("juliaup{}", std::env::consts::EXE_SUFFIX));
+        if let Err(e) = std::process::Command::new(&new_juliaup)
             .arg("_post-update")
             .status()
         {

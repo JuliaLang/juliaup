@@ -19,6 +19,7 @@ use crate::utils::get_julianightlies_base_url;
 use crate::utils::get_juliaprs_base_url;
 use crate::utils::get_juliaserver_base_url;
 use crate::utils::is_valid_julia_path;
+#[cfg(not(windows))]
 use crate::utils::resolve_symlinks;
 use crate::utils::retry_rename;
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
@@ -2113,7 +2114,7 @@ pub fn install_background_selfupdate(interval: i64, paths: &GlobalPaths) -> Resu
     use std::process::Stdio;
 
     let juliaup_path = paths
-        .juliaupselfbin()
+        .juliaupselfbin()?
         .join(format!("juliaup{}", std::env::consts::EXE_SUFFIX));
     let my_own_path = juliaup_path.to_str().unwrap();
 

@@ -541,7 +541,7 @@ pub fn main() -> Result<()> {
         })?;
 
         paths.juliaupselfexecfolder = juliaupselfexecfolder.clone();
-        paths.juliaupselfconfig = self_config_path.clone();
+        paths.juliaupselfhome = Ok(install_choices.install_location.clone());
     }
 
     run_command_config_backgroundselfupdate(

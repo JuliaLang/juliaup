@@ -459,7 +459,7 @@ fn background_selfupdate_quotes_juliaup_path_for_cron() {
     let root = assert_fs::TempDir::new().unwrap();
 
     let real_home = root.path().join("real home 50%");
-    let home = root.path().join("home");
+    let home = root.path().join("linked home 50%");
     std::fs::create_dir_all(real_home.join(".juliaup").join("bin")).unwrap();
     std::os::unix::fs::symlink(&real_home, &home).unwrap();
     let juliaup_exe = home.join(".juliaup").join("bin").join("juliaup");
@@ -515,4 +515,147 @@ fn background_selfupdate_quotes_juliaup_path_for_cron() {
         std::fs::canonicalize(&juliaup_exe).unwrap()
     );
     assert_eq!(words[1], CRON_TASK_GUID);
+}
+
+const NO_INSTALLATION: &str = "Could not identify the Juliaup installation";
+
+/// `install/bin/juliaup` links to the binary in `other/tools`, and `other`
+/// looks like a second installation with a different `bin/juliaup`.
+struct ForeignTarget {
+    _root: assert_fs::TempDir,
+    install_bin: PathBuf,
+    other_tools_juliaup: PathBuf,
+    other_bin: PathBuf,
+}
+
+impl ForeignTarget {
+    fn setup() -> Self {
+        let root = assert_fs::TempDir::new().unwrap();
+        let install = root.path().join("install");
+        let other = root.path().join("other");
+        let install_bin = install.join("bin");
+        let other_bin = other.join("bin");
+        let other_tools = other.join("tools");
+        for dir in [&install_bin, &other_bin, &other_tools] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(install.join("juliaupself.json"), "{}").unwrap();
+        std::fs::write(other.join("juliaupself.json"), "{}").unwrap();
+
+        let other_tools_juliaup = other_tools.join("juliaup");
+        copy_executable(&cargo_bin("juliaup"), &other_tools_juliaup);
+        std::os::unix::fs::symlink("../../other/tools/juliaup", install_bin.join("juliaup"))
+            .unwrap();
+        std::fs::write(other_bin.join("juliaup"), "a different juliaup").unwrap();
+        std::fs::write(other_bin.join("unrelated"), "not Juliaup's").unwrap();
+
+        ForeignTarget {
+            _root: root,
+            install_bin,
+            other_tools_juliaup,
+            other_bin,
+        }
+    }
+
+    fn assert_other_untouched(&self) {
+        assert_eq!(
+            std::fs::read_to_string(self.other_bin.join("juliaup")).unwrap(),
+            "a different juliaup"
+        );
+        assert!(self.other_bin.join("unrelated").exists());
+    }
+}
+
+fn self_update(exe: &Path, env: &TestEnv, server: &MockServer) -> assert_cmd::assert::Assert {
+    let mut cmd = Command::new(exe);
+    env.apply_env(&mut cmd);
+    cmd.env("JULIAUP_SERVER", &server.base_url)
+        .env("JULIAUP_NIGHTLY_SERVER", &server.base_url)
+        .args(["self", "update"])
+        .assert()
+}
+
+fn mock_update_server() -> MockServer {
+    let bundled_db_version = juliaup::get_bundled_dbversion().unwrap().to_string();
+    let tarball = build_juliaup_tarball(&cargo_bin("juliaup"), &cargo_bin("julia"));
+    MockServer::start(bundled_db_version, "999.0.0".to_string(), Some(tarball))
+}
+
+/// Started as `install/bin/juliaup`, self-update may update `install/bin` and
+/// nothing else. macOS reports that path, so the installation is known there;
+/// Linux reports only the resolved `other/tools/juliaup`, so it must refuse.
+#[test]
+fn self_update_through_symlink_into_other_install() {
+    let env = TestEnv::new();
+    let layout = ForeignTarget::setup();
+    let server = mock_update_server();
+
+    let assert = self_update(&layout.install_bin.join("juliaup"), &env, &server);
+
+    layout.assert_other_untouched();
+    if cfg!(target_os = "macos") {
+        assert.success();
+        assert!(layout.install_bin.join("julialauncher").exists());
+    } else {
+        assert
+            .failure()
+            .stderr(predicate::str::contains(NO_INSTALLATION));
+    }
+}
+
+/// Started as `other/tools/juliaup`, no folder qualifies as its installation:
+/// `other/bin/juliaup` is a different file. Self-update must refuse.
+#[test]
+fn self_update_refuses_without_identified_installation() {
+    let env = TestEnv::new();
+    let layout = ForeignTarget::setup();
+    let server = mock_update_server();
+
+    self_update(&layout.other_tools_juliaup, &env, &server)
+        .failure()
+        .stderr(predicate::str::contains(NO_INSTALLATION));
+
+    layout.assert_other_untouched();
+}
+
+/// Started as `~/tools/juliaup`, which `~/.juliaup/bin/juliaup` links to, the
+/// running binary does not identify `~/.juliaup`. Self-uninstall must refuse
+/// before asking for confirmation, and leave the unrelated `~/bin/julia`.
+#[test]
+fn self_uninstall_refuses_without_identified_installation() {
+    let env = TestEnv::new();
+    let home = assert_fs::TempDir::new().unwrap();
+    let install_bin = home.path().join(".juliaup").join("bin");
+    let tools = home.path().join("tools");
+    let home_bin = home.path().join("bin");
+    for dir in [&install_bin, &tools, &home_bin] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    std::fs::write(home.path().join(".juliaup").join("juliaupself.json"), "{}").unwrap();
+    copy_executable(&cargo_bin("juliaup"), &tools.join("juliaup"));
+    std::os::unix::fs::symlink(tools.join("juliaup"), install_bin.join("juliaup")).unwrap();
+    std::fs::write(install_bin.join("julialauncher"), "").unwrap();
+    std::os::unix::fs::symlink("julialauncher", install_bin.join("julia")).unwrap();
+    std::fs::write(home_bin.join("julia"), "unrelated").unwrap();
+
+    // Should uninstall get past the refusal, it would edit the crontab; give
+    // it one that does nothing.
+    let mock_bin = home.path().join("mockbin");
+    std::fs::create_dir_all(&mock_bin).unwrap();
+    copy_executable(Path::new("/usr/bin/true"), &mock_bin.join("crontab"));
+
+    let mut cmd = Command::new(tools.join("juliaup"));
+    env.apply_env(&mut cmd);
+    cmd.env("HOME", home.path())
+        .env("PATH", format!("{}:/usr/bin:/bin", mock_bin.display()))
+        .args(["self", "uninstall"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(NO_INSTALLATION));
+
+    assert_eq!(
+        std::fs::read_to_string(home_bin.join("julia")).unwrap(),
+        "unrelated"
+    );
+    assert!(install_bin.join("julialauncher").exists());
 }

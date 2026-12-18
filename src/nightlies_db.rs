@@ -576,7 +576,7 @@ mod tests {
             versiondb: dir.join("versions.json"),
             nightliesdb: dir.join("nightly-cache.json"),
             #[cfg(feature = "selfupdate")]
-            juliaupselfconfig: dir.join("self.json"),
+            juliaupselfhome: Ok(dir.to_path_buf()),
             juliaupselfexecfolder: dir.to_path_buf(),
         }
     }

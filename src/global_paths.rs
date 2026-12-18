@@ -1,5 +1,7 @@
 use crate::get_juliaup_target;
 use anyhow::{anyhow, bail, Context, Result};
+#[cfg(feature = "selfupdate")]
+use std::path::Path;
 use std::path::PathBuf;
 pub struct GlobalPaths {
     pub juliauphome: PathBuf,
@@ -8,8 +10,10 @@ pub struct GlobalPaths {
     pub versiondb: PathBuf,
     /// The cached nightly catalog, see `nightlies_db`.
     pub nightliesdb: PathBuf,
+    /// The Juliaup installation, see `find_juliaupselfhome`, or why none
+    /// could be identified.
     #[cfg(feature = "selfupdate")]
-    pub juliaupselfconfig: PathBuf,
+    pub juliaupselfhome: std::result::Result<PathBuf, String>,
     /// The folder of the running binary, with symlinks resolved. Sibling
     /// binaries are looked up here.
     pub juliaupselfexecfolder: PathBuf,
@@ -24,13 +28,83 @@ impl GlobalPaths {
             .join(format!("juliaup{}", std::env::consts::EXE_SUFFIX))
     }
 
-    /// The `bin` folder that the installer created next to `juliaupself.json`.
-    /// Self-update replaces it wholesale and self-uninstall empties it, so
-    /// they use this rather than `juliaupselfexecfolder`, which lies elsewhere
-    /// when `bin/juliaup` is a symlink into another folder.
     #[cfg(feature = "selfupdate")]
-    pub fn juliaupselfbin(&self) -> PathBuf {
-        self.juliaupselfconfig.with_file_name("bin")
+    fn established_juliaupselfhome(&self) -> Result<&Path> {
+        self.juliaupselfhome.as_deref().map_err(|e| anyhow!("{e}"))
+    }
+
+    /// The self configuration file of the installation.
+    #[cfg(feature = "selfupdate")]
+    pub fn juliaupselfconfig(&self) -> Result<PathBuf> {
+        Ok(self.established_juliaupselfhome()?.join("juliaupself.json"))
+    }
+
+    /// The `bin` folder of the installation. Self-update replaces it
+    /// wholesale and self-uninstall empties it, so they use this rather than
+    /// `juliaupselfexecfolder`, which lies elsewhere when `bin/juliaup` is a
+    /// symlink into another folder.
+    #[cfg(feature = "selfupdate")]
+    pub fn juliaupselfbin(&self) -> Result<PathBuf> {
+        Ok(self.established_juliaupselfhome()?.join("bin"))
+    }
+}
+
+/// Identify the installation that the running executable belongs to, as a
+/// folder holding `juliaupself.json` and a `bin` folder whose entry of the
+/// executable's name resolves to the running executable; the installer
+/// creates both. The candidates are the grandparents of `exe`, the path
+/// `current_exe()` reports, and of `resolved_exe`, because macOS reports the
+/// path the binary was started by, whereas Linux resolves symlinks. Two
+/// qualifying folders are ambiguous, so neither is used.
+#[cfg(feature = "selfupdate")]
+fn find_juliaupselfhome(exe: &Path, resolved_exe: &Path) -> std::result::Result<PathBuf, String> {
+    use crate::utils::resolve_symlinks;
+
+    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+    let mut checked: Vec<&Path> = Vec::new();
+    let mut found: Vec<&Path> = Vec::new();
+
+    for path in [exe, resolved_exe] {
+        let Some(home) = path.parent().and_then(Path::parent) else {
+            continue;
+        };
+        let Some(path_name) = path.file_name() else {
+            continue;
+        };
+        checked.push(home);
+
+        let qualifies = home.join("juliaupself.json").is_file()
+            && resolve_symlinks(&home.join("bin").join(path_name)) == resolved_exe;
+        let known = found
+            .iter()
+            .any(|f| resolve_symlinks(f) == resolve_symlinks(home));
+        if qualifies && !known {
+            found.push(home);
+        }
+    }
+
+    match found.as_slice() {
+        [home] => Ok(home.to_path_buf()),
+        [] => Err(format!(
+            "Could not identify the Juliaup installation of `{}`. Juliaup changes an \
+             installation only if it holds `juliaupself.json` and a `bin` folder whose \
+             `{name}` is this executable; checked {}. If `bin/{name}` in your installation \
+             is a symlink to a binary elsewhere, replace the symlink with that binary.",
+            exe.display(),
+            checked
+                .iter()
+                .map(|home| format!("`{}`", home.display()))
+                .collect::<Vec<_>>()
+                .join(" and "),
+        )),
+        [first, second, ..] => Err(format!(
+            "Could not identify the Juliaup installation of `{}`: both `{}` and `{}` hold \
+             `juliaupself.json` and a `bin/{name}` that is this executable. Remove the \
+             installation you no longer use.",
+            exe.display(),
+            first.display(),
+            second.display(),
+        )),
     }
 }
 
@@ -95,10 +169,7 @@ pub fn get_paths() -> Result<GlobalPaths> {
     let lockfile = juliauphome.join(".juliaup-lock");
 
     #[cfg(feature = "selfupdate")]
-    let juliaupselfconfig = juliaupselfexecfolder
-        .parent()
-        .ok_or_else(|| anyhow!("Failed to get parent path of own executable folder."))?
-        .join("juliaupself.json");
+    let juliaupselfhome = find_juliaupselfhome(&my_own_path, &canonicalized);
 
     Ok(GlobalPaths {
         juliauphome,
@@ -107,7 +178,7 @@ pub fn get_paths() -> Result<GlobalPaths> {
         versiondb,
         nightliesdb,
         #[cfg(feature = "selfupdate")]
-        juliaupselfconfig,
+        juliaupselfhome,
         juliaupselfexecfolder,
     })
 }
@@ -130,5 +201,114 @@ mod tests {
             paths.juliaupselfexec(),
             install_bin.join(format!("juliaup{}", std::env::consts::EXE_SUFFIX))
         );
+    }
+
+    #[cfg(all(unix, feature = "selfupdate"))]
+    mod installation {
+        use crate::global_paths::find_juliaupselfhome;
+        use crate::utils::resolve_symlinks;
+        use std::os::unix::fs::symlink;
+        use std::path::{Path, PathBuf};
+
+        // Lay out an installation as the installer does; the binary's content
+        // does not matter.
+        fn installation(dir: &Path) -> PathBuf {
+            std::fs::create_dir_all(dir.join("bin")).unwrap();
+            std::fs::write(dir.join("juliaupself.json"), "{}").unwrap();
+            let exe = dir.join("bin").join("juliaup");
+            std::fs::write(&exe, "").unwrap();
+            exe
+        }
+
+        // Linux's `current_exe()` reports the resolved path.
+        fn find_linux(exe: &Path) -> Result<PathBuf, String> {
+            let resolved = resolve_symlinks(exe);
+            find_juliaupselfhome(&resolved, &resolved)
+        }
+
+        // macOS's `current_exe()` reports the path the binary was started by.
+        fn find_macos(exe: &Path) -> Result<PathBuf, String> {
+            find_juliaupselfhome(exe, &resolve_symlinks(exe))
+        }
+
+        #[test]
+        fn installer_layout() {
+            let root = tempfile::tempdir().unwrap();
+            let install = root.path().join(".juliaup");
+            let exe = installation(&install);
+
+            assert_eq!(find_macos(&exe).unwrap(), install);
+            assert_eq!(find_linux(&exe).unwrap(), resolve_symlinks(&install));
+        }
+
+        // `bin/juliaup` links to `../tools/juliaup` inside the installation.
+        #[test]
+        fn binary_in_sibling_folder() {
+            let root = tempfile::tempdir().unwrap();
+            let install = root.path().join("install");
+            installation(&install);
+            std::fs::create_dir_all(install.join("tools")).unwrap();
+            std::fs::rename(install.join("bin/juliaup"), install.join("tools/juliaup")).unwrap();
+            symlink("../tools/juliaup", install.join("bin/juliaup")).unwrap();
+
+            let exe = install.join("bin/juliaup");
+            assert_eq!(find_macos(&exe).unwrap(), install);
+            assert_eq!(find_linux(&exe).unwrap(), resolve_symlinks(&install));
+        }
+
+        // `install/bin/juliaup` links into `other/tools`, whose parent holds
+        // `juliaupself.json` and a different `bin/juliaup`.
+        #[test]
+        fn binary_in_other_installation() {
+            let root = tempfile::tempdir().unwrap();
+            let install = root.path().join("install");
+            let other = root.path().join("other");
+            installation(&install);
+            installation(&other);
+            std::fs::create_dir_all(other.join("tools")).unwrap();
+            std::fs::write(other.join("tools/juliaup"), "").unwrap();
+            std::fs::remove_file(install.join("bin/juliaup")).unwrap();
+            symlink("../../other/tools/juliaup", install.join("bin/juliaup")).unwrap();
+
+            let exe = install.join("bin/juliaup");
+            assert_eq!(find_macos(&exe).unwrap(), install);
+            assert!(find_linux(&exe).is_err());
+        }
+
+        // Through a symlinked home, keep the spelling the binary was started by.
+        #[test]
+        fn symlinked_home() {
+            let root = tempfile::tempdir().unwrap();
+            installation(&root.path().join("real/.juliaup"));
+            symlink(root.path().join("real"), root.path().join("home")).unwrap();
+
+            let install = root.path().join("home/.juliaup");
+            assert_eq!(find_macos(&install.join("bin/juliaup")).unwrap(), install);
+        }
+
+        // `a/bin/juliaup` links to `b/bin/juliaup`, so both qualify.
+        #[test]
+        fn two_installations() {
+            let root = tempfile::tempdir().unwrap();
+            let a = root.path().join("a");
+            installation(&a);
+            installation(&root.path().join("b"));
+            std::fs::remove_file(a.join("bin/juliaup")).unwrap();
+            symlink("../../b/bin/juliaup", a.join("bin/juliaup")).unwrap();
+
+            let error = find_macos(&a.join("bin/juliaup")).unwrap_err();
+            assert!(error.contains("both"), "{error}");
+        }
+
+        #[test]
+        fn missing_self_config() {
+            let root = tempfile::tempdir().unwrap();
+            let install = root.path().join(".juliaup");
+            let exe = installation(&install);
+            std::fs::remove_file(install.join("juliaupself.json")).unwrap();
+
+            let error = find_macos(&exe).unwrap_err();
+            assert!(error.contains("juliaupself.json"), "{error}");
+        }
     }
 }
