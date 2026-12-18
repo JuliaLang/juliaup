@@ -210,3 +210,23 @@ fn command_add_multiple_validates_before_downloading() {
         .success()
         .stdout(predicate::str::contains("1.6.4").not());
 }
+
+#[test]
+fn command_add_downloads_version_whose_folder_is_missing() {
+    let env = TestEnv::new();
+
+    // `1.6` and `1.6.7` resolve to the same version, so `1.6` keeps it recorded.
+    env.juliaup().args(["add", "1.6"]).assert().success();
+
+    let version_dir = env.installed_version_dir("1.6.7");
+    std::fs::remove_dir_all(&version_dir).unwrap();
+
+    env.juliaup().args(["add", "1.6.7"]).assert().success();
+
+    assert!(version_dir.exists());
+    env.julia()
+        .args(["+1.6.7", "-e", "print(VERSION)"])
+        .assert()
+        .success()
+        .stdout("1.6.7");
+}

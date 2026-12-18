@@ -63,6 +63,28 @@ impl TestEnv {
     pub fn depot_path(&self) -> &Path {
         self.depot_dir.path()
     }
+
+    /// Get the key under which the configuration records the installed
+    /// version whose name starts with `version`, such as `1.6.7`.
+    pub fn installed_version_key(&self, version: &str) -> String {
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(self.config_path()).unwrap()).unwrap();
+        config["InstalledVersions"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .find(|key| key.starts_with(&format!("{version}+")))
+            .unwrap_or_else(|| panic!("version {version} is not installed"))
+            .clone()
+    }
+
+    /// Get the folder of the installed version whose name starts with `version`.
+    pub fn installed_version_dir(&self, version: &str) -> PathBuf {
+        self.depot_dir
+            .path()
+            .join("juliaup")
+            .join(format!("julia-{}", self.installed_version_key(version)))
+    }
 }
 
 /// Copy an executable so that a test can run it from another directory.

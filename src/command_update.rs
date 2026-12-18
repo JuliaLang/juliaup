@@ -10,7 +10,7 @@ use crate::jsonstructs_versionsdb::JuliaupVersionDB;
 use crate::operations::create_symlink;
 use crate::operations::{
     commit_version_install, download_version_to_temp, garbage_collect_versions, install_from_url,
-    update_version_db,
+    is_version_installed, update_version_db,
 };
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
 use crate::versions_file::load_versions_db;
@@ -125,11 +125,10 @@ fn prepare_channel_update(
                     // Only download if the target version is not already installed
                     // and has not already been downloaded for another channel in
                     // this update run.
-                    let downloaded = if config_db
-                        .installed_versions
-                        .contains_key(&should_version.version)
-                        || pending_downloads.contains(&should_version.version)
-                    {
+                    let skip_download =
+                        is_version_installed(config_db, &should_version.version, paths)
+                            || pending_downloads.contains(&should_version.version);
+                    let downloaded = if skip_download {
                         None
                     } else {
                         let downloaded =
