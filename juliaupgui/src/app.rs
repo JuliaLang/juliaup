@@ -776,6 +776,7 @@ impl eframe::App for App {
                             .clicked()
                         {
                             if let Err(e) = launch_julia(
+                                &self.paths,
                                 &ch,
                                 &self.terminal_app,
                                 &self.custom_launch_project,
@@ -1189,7 +1190,7 @@ fn tab_installed_tiles(app: &mut App, ui: &mut egui::Ui, state: &AppState) {
         app.tab = Tab::Available;
     }
     if let Some(ch) = do_launch {
-        if let Err(e) = launch_julia(&ch, &app.terminal_app, "", "", "") {
+        if let Err(e) = launch_julia(&app.paths, &ch, &app.terminal_app, "", "", "") {
             app.status = Some((e, true));
         }
     }
@@ -1372,7 +1373,7 @@ fn tab_installed_list(app: &mut App, ui: &mut egui::Ui, state: &AppState) {
         });
 
     if let Some(ch) = do_launch {
-        if let Err(e) = launch_julia(&ch, &app.terminal_app, "", "", "") {
+        if let Err(e) = launch_julia(&app.paths, &ch, &app.terminal_app, "", "", "") {
             app.status = Some((e, true));
         }
     }
@@ -2332,12 +2333,8 @@ fn build_launch_spec(
     })
 }
 
-fn julia_binary() -> Result<std::path::PathBuf, String> {
-    let exe = std::env::current_exe()
-        .map_err(|e| format!("Could not determine the Juliaup GUI path: {e}"))?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| "Could not determine the Juliaup binary directory".to_string())?;
+fn julia_binary(paths: &GlobalPaths) -> Result<std::path::PathBuf, String> {
+    let dir = &paths.juliaupselfexecfolder;
 
     for name in ["julia", "julialauncher"] {
         let candidate = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
@@ -2441,13 +2438,14 @@ fn launch_windows_terminal(term: &str, spec: &LaunchSpec) -> Result<(), String> 
 /// `extra_args` are appended after the channel arg.
 /// `env_vars` is a space-separated list of KEY=VALUE pairs.
 fn launch_julia(
+    paths: &GlobalPaths,
     channel: &str,
     terminal_app: &str,
     project: &str,
     extra_args: &str,
     env_vars: &str,
 ) -> Result<(), String> {
-    let spec = build_launch_spec(julia_binary()?, channel, project, extra_args, env_vars)?;
+    let spec = build_launch_spec(julia_binary(paths)?, channel, project, extra_args, env_vars)?;
 
     #[cfg(target_os = "windows")]
     {
@@ -2738,15 +2736,6 @@ fn scrim_base(dark: bool) -> (u8, u8, u8) {
     }
 }
 
-/// Path to the juliaup binary (same directory as juliaupgui).
-fn juliaup_binary() -> anyhow::Result<std::path::PathBuf> {
-    let exe = std::env::current_exe()?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("no parent dir"))?;
-    Ok(dir.join("juliaup"))
-}
-
 /// Strip ANSI escape codes and handle carriage-return overwriting.
 fn clean_line(s: &str) -> String {
     // Take only the last segment when CR is used for in-place progress
@@ -2775,11 +2764,16 @@ fn clean_line(s: &str) -> String {
 
 /// Spawn the juliaup binary with `args`, send each output line as `Msg::Line`,
 /// return `Ok(())` on success or `Err` with the exit status / spawn error.
-fn spawn_and_stream(args: &[&str], tx: &mpsc::Sender<Msg>) -> anyhow::Result<()> {
-    spawn_and_stream_with_pr_codesign(args, tx, false)
+fn spawn_and_stream(
+    paths: &GlobalPaths,
+    args: &[&str],
+    tx: &mpsc::Sender<Msg>,
+) -> anyhow::Result<()> {
+    spawn_and_stream_with_pr_codesign(paths, args, tx, false)
 }
 
 fn spawn_and_stream_with_pr_codesign(
+    paths: &GlobalPaths,
     args: &[&str],
     tx: &mpsc::Sender<Msg>,
     approve_pr_codesign: bool,
@@ -2787,7 +2781,7 @@ fn spawn_and_stream_with_pr_codesign(
     use std::io::BufRead;
     use std::process::Stdio;
 
-    let bin = juliaup_binary()?;
+    let bin = paths.juliaupselfexec();
     let mut command = std::process::Command::new(&bin);
     command
         .args(args)
@@ -2892,11 +2886,16 @@ fn exec(op: &Op, paths: &GlobalPaths, tx: &mpsc::Sender<Msg>) -> Msg {
         Op::Add {
             channel,
             approve_pr_codesign,
-        } => match spawn_and_stream_with_pr_codesign(&["add", channel], tx, *approve_pr_codesign) {
+        } => match spawn_and_stream_with_pr_codesign(
+            paths,
+            &["add", channel],
+            tx,
+            *approve_pr_codesign,
+        ) {
             Ok(_) => Msg::Ok(format!("Installed '{channel}'")),
             Err(e) => Msg::Err(format!("{e}")),
         },
-        Op::Remove(ch) => match spawn_and_stream(&["remove", ch], tx) {
+        Op::Remove(ch) => match spawn_and_stream(paths, &["remove", ch], tx) {
             Ok(_) => Msg::Ok(format!("Removed '{ch}'")),
             Err(e) => Msg::Err(format!("{e}")),
         },
@@ -2908,7 +2907,7 @@ fn exec(op: &Op, paths: &GlobalPaths, tx: &mpsc::Sender<Msg>) -> Msg {
                 Some(c) => vec!["update", c.as_str()],
                 None => vec!["update"],
             };
-            match spawn_and_stream_with_pr_codesign(&args, tx, *approve_pr_codesign) {
+            match spawn_and_stream_with_pr_codesign(paths, &args, tx, *approve_pr_codesign) {
                 Ok(_) => Msg::Ok(match channel {
                     Some(c) => format!("Updated '{c}'"),
                     None => "Updated all channels".to_string(),
@@ -2916,21 +2915,21 @@ fn exec(op: &Op, paths: &GlobalPaths, tx: &mpsc::Sender<Msg>) -> Msg {
                 Err(e) => Msg::Err(format!("{e}")),
             }
         }
-        Op::SetDefault(ch) => match spawn_and_stream(&["default", ch], tx) {
+        Op::SetDefault(ch) => match spawn_and_stream(paths, &["default", ch], tx) {
             Ok(_) => Msg::Ok(format!("Default set to '{ch}'")),
             Err(e) => Msg::Err(format!("{e}")),
         },
-        Op::SelfUpdate => match spawn_and_stream(&["self", "update"], tx) {
+        Op::SelfUpdate => match spawn_and_stream(paths, &["self", "update"], tx) {
             Ok(_) => Msg::Ok("Juliaup updated successfully".to_string()),
             Err(e) => Msg::Err(format!("{e}")),
         },
-        Op::Gc => match spawn_and_stream(&["gc"], tx) {
+        Op::Gc => match spawn_and_stream(paths, &["gc"], tx) {
             Ok(_) => Msg::Ok("Garbage collection complete".to_string()),
             Err(e) => Msg::Err(format!("{e}")),
         },
         // Hidden subcommand name for `update-version-db`, same as julialauncher uses.
         Op::UpdateVersionDb => {
-            match spawn_and_stream(&["0cf1528f-0b15-46b1-9ac9-e5bf5ccccbcf"], tx) {
+            match spawn_and_stream(paths, &["0cf1528f-0b15-46b1-9ac9-e5bf5ccccbcf"], tx) {
                 Ok(_) => Msg::Ok("Version database updated".to_string()),
                 Err(e) => Msg::Err(format!("{e}")),
             }
@@ -2966,7 +2965,7 @@ fn exec(op: &Op, paths: &GlobalPaths, tx: &mpsc::Sender<Msg>) -> Msg {
             Err(e) => Msg::Err(format!("{e}")),
         },
         Op::SetOverride { path, channel } => {
-            match spawn_and_stream(&["override", "set", channel, "--path", path], tx) {
+            match spawn_and_stream(paths, &["override", "set", channel, "--path", path], tx) {
                 Ok(_) => Msg::Ok(format!("Override set: {path} → {channel}")),
                 Err(e) => Msg::Err(format!("{e}")),
             }
@@ -2999,7 +2998,7 @@ fn exec(op: &Op, paths: &GlobalPaths, tx: &mpsc::Sender<Msg>) -> Msg {
             let mut cli_args = vec!["link", channel.as_str(), target.as_str()];
             let arg_strs: Vec<&str> = args.iter().map(String::as_str).collect();
             cli_args.extend_from_slice(&arg_strs);
-            match spawn_and_stream(&cli_args, tx) {
+            match spawn_and_stream(paths, &cli_args, tx) {
                 Ok(_) => Msg::Ok(format!("Linked '{channel}' → '{target}'")),
                 Err(e) => Msg::Err(format!("{e}")),
             }
