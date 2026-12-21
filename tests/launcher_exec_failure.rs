@@ -20,7 +20,7 @@ fn launching_missing_binary_reports_error() {
         .assert()
         .success();
 
-    // An error with the OS cause and a hint, not a panic (exit code 101)
+    // An error with the path and the OS cause, not a panic (exit code 101)
     env.julia()
         .arg("+broken")
         .arg("-e")
@@ -29,6 +29,6 @@ fn launching_missing_binary_reports_error() {
         .code(1)
         .stderr(predicate::str::contains(missing.to_str().unwrap()))
         .stderr(predicate::str::contains("os error 2"))
-        .stderr(predicate::str::contains("juliaup remove broken"))
+        .stderr(predicate::str::contains("missing or cannot be run"))
         .stderr(predicate::str::contains("panicked").not());
 }

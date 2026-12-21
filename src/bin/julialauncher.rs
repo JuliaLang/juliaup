@@ -608,9 +608,7 @@ fn get_override_channel(
 fn launch_failure_message(julia_path: &Path, channel: &str) -> String {
     format!(
         "The Julia launcher could not start `{}` for the `{channel}` channel. \
-         The binary is missing or broken: reinstall the channel with \
-         `juliaup remove {channel}` and `juliaup add {channel}`, or, for a \
-         linked channel, link it again with `juliaup link`.",
+         The Julia binary at that path is missing or cannot be run.",
         julia_path.display()
     )
 }
