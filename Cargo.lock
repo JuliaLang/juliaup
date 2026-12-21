@@ -2627,7 +2627,6 @@ dependencies = [
  "human-panic",
  "itertools",
  "juliaup",
- "numeric-sort",
  "rfd",
 ]
 

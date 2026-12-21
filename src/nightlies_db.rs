@@ -7,7 +7,7 @@
 //! accepts that exact spelling. Unknown fields, platforms and file kinds are
 //! ignored so that the catalog can grow without breaking older clients.
 
-use crate::channel_name::{ChannelBase, ChannelName};
+use crate::channel_name::{cmp_channel_names, ChannelBase, ChannelName};
 use crate::global_paths::GlobalPaths;
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
@@ -185,7 +185,7 @@ impl NightliesDb {
                 }
             }
         }
-        rows.sort_by(|a, b| numeric_sort::cmp(&a.0, &b.0));
+        rows.sort_by(|a, b| cmp_channel_names(&a.0, &b.0));
         rows.dedup_by(|a, b| a.0 == b.0);
         Ok(rows)
     }

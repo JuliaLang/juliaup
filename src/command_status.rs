@@ -1,3 +1,4 @@
+use crate::channel_name::cmp_channel_names;
 use crate::config_file::load_config_db;
 use crate::config_file::{JuliaupConfigChannel, JuliaupReadonlyConfigFile};
 use crate::global_paths::GlobalPaths;
@@ -13,7 +14,6 @@ use cli_table::{
 };
 use console::Term;
 use itertools::Itertools;
-use numeric_sort::cmp;
 use regex::Regex;
 
 fn format_linked_command(command: &str, args: &Option<Vec<String>>) -> String {
@@ -157,7 +157,7 @@ pub fn run_command_status(paths: &GlobalPaths) -> Result<()> {
             .installed_channels
             .iter()
             .sorted_by(|(channel_name_a, _), (channel_name_b, _)| {
-                cmp(channel_name_a, channel_name_b)
+                cmp_channel_names(channel_name_a, channel_name_b)
             })
             .map(|(channel_name, channel)| ChannelRow {
                 default: match &config_file.data.default {
