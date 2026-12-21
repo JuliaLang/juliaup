@@ -1,6 +1,7 @@
 use egui::{Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 use itertools::Itertools;
+use juliaup::channel_name::cmp_channel_names;
 use juliaup::command_config_autoinstall::run_command_config_autoinstall;
 use juliaup::command_config_manifestversiondetect::run_command_config_manifestversiondetect;
 use juliaup::command_config_versionsdbupdate::run_command_config_versionsdbupdate;
@@ -13,7 +14,6 @@ use juliaup::jsonstructs_versionsdb::JuliaupVersionDB;
 use juliaup::nightlies_db::NightliesDb;
 use juliaup::operations::{available_nightly_channels, get_julia_pr_title};
 use juliaup::versions_file::load_versions_db;
-use numeric_sort::cmp;
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -1418,13 +1418,12 @@ fn tab_available(app: &mut App, ui: &mut egui::Ui) {
 
     let filter = app.filter.to_lowercase();
 
-    let mut rows: Vec<AvailableRow> = state
+    let rows: Vec<AvailableRow> = state
         .available
         .iter()
         .filter(|r| filter.is_empty() || r.channel.to_lowercase().contains(&filter))
         .cloned()
         .collect();
-    rows.sort_by(|a, b| cmp(&a.channel, &b.channel));
 
     let mut to_install: Option<String> = None;
 
@@ -3044,7 +3043,7 @@ fn build_installed(
         .data
         .installed_channels
         .iter()
-        .sorted_by(|(a, _), (b, _)| cmp(a, b))
+        .sorted_by(|(a, _), (b, _)| cmp_channel_names(a, b))
         .map(|(name, ch)| InstalledRow {
             version: fmt_version(ch),
             is_default: config.data.default.as_deref() == Some(name.as_str()),
@@ -3107,7 +3106,7 @@ fn build_available(
     let rows: Vec<AvailableRow> = versiondb
         .available_channels
         .iter()
-        .sorted_by(|(a, _), (b, _)| cmp(a, b))
+        .sorted_by(|(a, _), (b, _)| cmp_channel_names(a, b))
         .map(|(ch, info)| AvailableRow {
             channel: ch.clone(),
             version: info.version.clone(),
@@ -3427,6 +3426,36 @@ pub fn run(paths: GlobalPaths) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── channel order ─────────────────────────────────────────────────────
+
+    #[test]
+    fn available_channels_sort_by_version() {
+        let channels = ["release", "1.5.0", "1~x64", "1.5.0-rc1", "1.5", "1"];
+        let versiondb = JuliaupVersionDB {
+            available_versions: HashMap::new(),
+            available_channels: channels
+                .iter()
+                .map(|name| {
+                    let channel = juliaup::jsonstructs_versionsdb::JuliaupVersionDBChannel {
+                        version: "1.5.0".to_string(),
+                    };
+                    (name.to_string(), channel)
+                })
+                .collect(),
+            version: "1.0.0".to_string(),
+        };
+
+        let rows = build_available(&versiondb, None, &Default::default()).unwrap();
+        let listed: Vec<&str> = rows[..channels.len()]
+            .iter()
+            .map(|row| row.channel.as_str())
+            .collect();
+        assert_eq!(
+            listed,
+            ["1", "1~x64", "1.5", "1.5.0-rc1", "1.5.0", "release"]
+        );
+    }
 
     // ── update badge text ─────────────────────────────────────────────────
 
