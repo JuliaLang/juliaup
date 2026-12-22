@@ -387,3 +387,19 @@ fn self_update_missing_tarball() {
 
     drop(server);
 }
+
+/// Expect `release` from `juliaup self channel` when the self config names no
+/// channel, because `self update` uses `release` then (#1405). The self config
+/// from `Install::setup` names none.
+#[test]
+fn self_channel_defaults_to_release() {
+    let env = TestEnv::new();
+    let install = Install::setup();
+
+    let mut cmd = Command::new(&install.juliaup_exe);
+    env.apply_env(&mut cmd);
+    cmd.args(["self", "channel"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("currently on channel `release`"));
+}
