@@ -357,6 +357,7 @@ fn add_non_db(channel: &str, name: &ChannelName, force: bool, paths: &GlobalPath
 mod tests {
     use super::*;
     use crate::config_file::JuliaupConfigVersion;
+    use crate::operations::garbage_collect_versions;
     use std::path::Path;
     use tempfile::Builder;
 
@@ -666,6 +667,22 @@ mod tests {
         assert_eq!(outcome?, AddChannelOutcome::Installed);
         assert_eq!(std::fs::read_to_string(install.join("bin/julia"))?, "fresh");
         assert!(!locked.exists());
+
+        // gc deletes the leftover old install once it can
+        let replaced_count = || -> Result<usize> {
+            Ok(std::fs::read_dir(dir.path())?
+                .flatten()
+                .filter(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .starts_with(".juliaup-replaced-")
+                })
+                .count())
+        };
+        assert_eq!(replaced_count()?, 1);
+        garbage_collect_versions(false, &mut config, &paths)?;
+        assert_eq!(replaced_count()?, 0);
+        assert!(install.join("bin/julia").exists());
         Ok(())
     }
 }
