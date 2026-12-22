@@ -44,6 +44,12 @@ include!(concat!(env!("OUT_DIR"), "/bundled_version.rs"));
 include!(concat!(env!("OUT_DIR"), "/various_constants.rs"));
 include!(concat!(env!("OUT_DIR"), "/built.rs"));
 
+/// Printed by human-panic under "To submit the crash report:". Asks for the
+/// report's text because GitHub rejects the `.toml` file as an attachment.
+pub const CRASH_REPORT_SUPPORT: &str = "- Open an issue at \
+    https://github.com/JuliaLang/juliaup/issues/new and paste the contents of \
+    the report file (GitHub does not accept .toml attachments).";
+
 pub fn get_bundled_julia_version() -> &'static str {
     BUNDLED_JULIA_VERSION
 }
