@@ -400,6 +400,10 @@ pub fn main() -> Result<()> {
         }
     }
 
+    // The `julia` symlink and the PATH entry must work from any directory.
+    install_choices.install_location = std::path::absolute(&install_choices.install_location)
+        .with_context(|| "Failed to make the install location absolute.")?;
+
     if install_choices.install_location.exists() {
         println!("You are trying to install Juliaup into the folder");
         println!("`{}`,", install_choices.install_location.display());
