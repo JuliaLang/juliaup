@@ -70,6 +70,16 @@ curl -fsSL https://install.julialang.org | sh -s -- \
     --startup-selfupdate=0
 ```
 
+#### Repairing shell startup files
+
+If `julia` and `juliaup` are no longer found because a shell startup file was overwritten or edited, run
+
+```bash
+~/.juliaup/bin/juliaup config modifypath true
+```
+
+(with `<path>/bin/juliaup` if you installed with `--path`) and start a new shell. This writes the juliaup block back into each of `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.zshrc`, `~/.cshrc` and `~/.tcshrc` that exists; on macOS it also creates a missing `~/.zshrc`. A file whose juliaup block is damaged is not repaired: delete what remains of the lines from `# >>> juliaup initialize >>>` to `# <<< juliaup initialize <<<` and run the command again.
+
 ### Software Repositories
 
 **Important note:** As of now, we strongly recommend to install Juliaup via the Windows Store or `curl` command above rather than through OS-specific software repositories (see below) as the Juliaup variants provided by the latter currently have some drawbacks (that we hope to lift in the future). In particular, some of these packages only build the command line tools and not the [Juliaup GUI](#juliaup-gui).
