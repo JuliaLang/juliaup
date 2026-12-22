@@ -562,15 +562,8 @@ mod tests {
         )
     }
 
-    #[test]
-    fn force_replaces_installed_version() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let paths = test_paths(dir.path());
-        let downloaded = downloaded_install(dir.path(), "fresh")?;
-        let target = paths.juliauphome.join("julia-1.10.12+0.test/bin");
-        std::fs::create_dir_all(&target)?;
-        std::fs::write(target.join("julia"), "broken")?;
-
+    /// A config with channel `1.10` on the installed version `1.10.12+0.test`.
+    fn config_with_installed_channel() -> JuliaupConfig {
         let mut config = JuliaupConfig::default();
         config.installed_versions.insert(
             "1.10.12+0.test".to_string(),
@@ -582,6 +575,19 @@ mod tests {
                 version: "1.10.12+0.test".to_string(),
             },
         );
+        config
+    }
+
+    #[test]
+    fn force_replaces_installed_version() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let paths = test_paths(dir.path());
+        let downloaded = downloaded_install(dir.path(), "fresh")?;
+        let target = paths.juliauphome.join("julia-1.10.12+0.test/bin");
+        std::fs::create_dir_all(&target)?;
+        std::fs::write(target.join("julia"), "broken")?;
+
+        let mut config = config_with_installed_channel();
 
         let outcome = commit_downloaded_channel(
             "1.10",
@@ -611,5 +617,55 @@ mod tests {
             },
             true,
         )
+    }
+
+    #[cfg(unix)]
+    fn make_writable(dir: &Path) -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                make_writable(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    // A read-only subdirectory stands in for files that a running Julia locks
+    // on Windows: deleting the old install fails partway.
+    #[cfg(unix)]
+    #[test]
+    fn force_replaces_installed_version_that_cannot_be_deleted() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir()?;
+        let paths = test_paths(dir.path());
+        let downloaded = downloaded_install(dir.path(), "fresh")?;
+        let install = paths.juliauphome.join("julia-1.10.12+0.test");
+        std::fs::create_dir_all(install.join("bin"))?;
+        std::fs::write(install.join("bin/julia"), "broken")?;
+        let locked = install.join("share");
+        std::fs::create_dir_all(&locked)?;
+        std::fs::write(locked.join("file"), "")?;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))?;
+
+        let mut config = config_with_installed_channel();
+
+        let outcome = commit_downloaded_channel(
+            "1.10",
+            "1.10.12+0.test",
+            Some(downloaded),
+            true,
+            &mut config,
+            &paths,
+        );
+        make_writable(dir.path())?;
+
+        assert_eq!(outcome?, AddChannelOutcome::Installed);
+        assert_eq!(std::fs::read_to_string(install.join("bin/julia"))?, "fresh");
+        assert!(!locked.exists());
+        Ok(())
     }
 }

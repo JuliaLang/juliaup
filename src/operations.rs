@@ -965,6 +965,59 @@ pub fn download_version_to_temp(
     Ok(temp_dir)
 }
 
+/// Moves the directory `new` to `target`, replacing any directory there.
+///
+/// The old directory is moved aside before the new one moves in, and deleted
+/// only afterwards, best effort. On Windows a running Julia locks its files, so
+/// the move aside fails and leaves the old installation whole, where deleting
+/// it in place would stop partway.
+fn replace_installation(new: &Path, target: &Path) -> Result<()> {
+    if !target.exists() {
+        return retry_rename(new, target);
+    }
+
+    let parent = target
+        .parent()
+        .ok_or_else(|| anyhow!("`{}` has no parent directory.", target.display()))?;
+    let aside = Builder::new()
+        .prefix(".juliaup-replaced-")
+        .tempdir_in(parent)?;
+    let old = aside.path().join("old");
+    retry_rename(target, &old).with_context(|| {
+        format!(
+            "Could not move the installation at `{}` aside to replace it. \
+             Close any Julia session running from it and try again.",
+            target.display()
+        )
+    })?;
+
+    if let Err(e) = retry_rename(new, target) {
+        if let Err(restore_err) = std::fs::rename(&old, target) {
+            let old = aside.keep().join("old");
+            bail!(
+                "{e:#}. Restoring the previous installation failed as well: \
+                 {restore_err}. It is at `{}`.",
+                old.display()
+            );
+        }
+        return Err(e);
+    }
+
+    let aside_path = aside.path().to_path_buf();
+    if aside.close().is_err() {
+        print_juliaup_style(
+            "WARNING",
+            &format!(
+                "Failed to delete the replaced installation at `{}`. \
+                 Delete it once no Julia session runs from it.",
+                aside_path.display()
+            ),
+            JuliaupMessageType::Warning,
+        );
+    }
+    Ok(())
+}
+
 /// Commits a version previously downloaded by [`download_version_to_temp`] into
 /// its final location and registers it in the configuration.
 ///
@@ -1001,17 +1054,9 @@ pub fn commit_version_install(
         )
     })?;
 
-    if target_path.exists() {
-        std::fs::remove_dir_all(&target_path).with_context(|| {
-            format!(
-                "Failed to remove stale installation directory `{}`.",
-                target_path.display()
-            )
-        })?;
-    }
-
-    // keep() consumes the TempDir and returns the path without cleanup
-    retry_rename(&downloaded.keep(), &target_path)?;
+    replace_installation(downloaded.path(), &target_path)?;
+    // the download has moved; nothing is left for the TempDir to delete
+    let _ = downloaded.keep();
 
     let mut rel_path = PathBuf::new();
     rel_path.push(".");
@@ -1240,13 +1285,9 @@ pub fn install_from_url(
 
     // Move into the final location
     let target_path = paths.juliauphome.join(path);
-    if target_path.exists() {
-        std::fs::remove_dir_all(&target_path)?;
-    }
-
-    // keep() consumes the TempDir and returns the path without cleanup
-    // For macOS DMG installs, this preserves the .app bundle structure
-    retry_rename(&temp_dir.keep(), &target_path)?;
+    replace_installation(temp_dir.path(), &target_path)?;
+    // the download has moved; nothing is left for the TempDir to delete
+    let _ = temp_dir.keep();
 
     let binary_path = compute_relative_binary_path(&target_path, path, &paths.juliauphome);
 
