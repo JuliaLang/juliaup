@@ -384,3 +384,16 @@ fn command_override_unset_deleted_path_test() {
         .success()
         .stdout(" Path  Channel \n---------------\n");
 }
+
+#[test]
+fn command_override_help_test() {
+    let env = TestEnv::new();
+
+    env.juliaup()
+        .args(["override", "set", "--help"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "Directory to use instead of the current one",
+        ));
+}

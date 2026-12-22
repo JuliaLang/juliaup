@@ -23,7 +23,7 @@ Entering just `julia` uses the default channel set via `juliaup default`."
 pub enum Juliaup {
     /// Set the default Julia version
     Default { channel: String },
-    /// Add one or more Julia versions or channels to your system. Access via `julia +{channel}` e.g. `julia +1.6`
+    /// Add Julia versions or channels: `juliaup add 1.12 lts`, then run `julia +1.12`
     Add {
         #[clap(required = true)]
         channels: Vec<String>,
@@ -98,15 +98,24 @@ pub enum Juliaup {
 #[command(styles = cli_styles::get_styles())]
 /// Manage directory overrides
 pub enum OverrideSubCmd {
+    /// List all directory overrides
     Status {},
+    /// Make `julia` use CHANNEL in the current directory (or --path) and below
+    ///
+    /// For example, `juliaup override set lts`. In nested overrides, the innermost wins.
     Set {
+        /// Installed channel to use
         channel: String,
+        /// Directory to use instead of the current one
         #[clap(long, short)]
         path: Option<String>,
     },
+    /// Remove the override for the current directory (or --path)
     Unset {
+        /// Remove all overrides whose directory no longer exists
         #[clap(long, short)]
         nonexistent: bool,
+        /// Directory to use instead of the current one
         #[clap(long, short)]
         path: Option<String>,
     },
