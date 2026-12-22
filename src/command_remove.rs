@@ -134,7 +134,7 @@ pub fn run_command_remove(args: &[String], paths: &GlobalPaths) -> Result<()> {
         config_file.data.installed_channels.remove(channel);
 
         #[cfg(not(windows))]
-        remove_symlink(&format!("julia-{channel}"))?;
+        remove_symlink(&format!("julia-{channel}"), paths)?;
 
         messages.push(format!(
             "Julia {channel_type} '{channel}' successfully removed."

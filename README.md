@@ -202,12 +202,14 @@ separate executable name for each installed channel. These entries are named
 `julia-<CHANNEL>`, for example `julia-release`, and point to the Julia version
 for that channel.
 
-Juliaup creates these channel symlinks in the directory returned by
+Juliaup creates these channel symlinks in the directory named by
 `JULIAUP_BIN_DIR` when that environment variable is set. If `JULIAUP_BIN_DIR`
 contains multiple entries separated like `PATH`, Juliaup uses the first entry.
-When `JULIAUP_BIN_DIR` is not set, Juliaup uses the directory containing the
-running `juliaup` executable if that directory is inside the user's home
-directory; otherwise it uses `~/.local/bin`.
+Otherwise, a Juliaup installed with its own installer uses the `bin` directory
+of its installation, which also holds `julia`; a Juliaup installed by other
+means uses the directory containing the `juliaup` executable, with symlinks
+resolved. If that directory is outside the user's home directory, Juliaup uses
+`~/.local/bin` instead.
 
 ## Overrides
 
