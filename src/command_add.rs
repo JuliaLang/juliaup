@@ -357,7 +357,6 @@ fn add_non_db(channel: &str, name: &ChannelName, force: bool, paths: &GlobalPath
 mod tests {
     use super::*;
     use crate::config_file::JuliaupConfigVersion;
-    use crate::operations::garbage_collect_versions;
     use std::path::Path;
     use tempfile::Builder;
 
@@ -639,6 +638,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn force_replaces_installed_version_that_cannot_be_deleted() -> Result<()> {
+        use crate::operations::garbage_collect_versions;
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir()?;
