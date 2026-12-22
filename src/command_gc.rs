@@ -7,7 +7,7 @@ pub fn run_command_gc(prune_linked: bool, paths: &GlobalPaths) -> Result<()> {
     let mut config_file = load_mut_config_db(paths)
         .with_context(|| "`gc` command failed to load configuration data.")?;
 
-    garbage_collect_versions(prune_linked, &mut config_file.data, paths)?;
+    garbage_collect_versions(prune_linked, true, &mut config_file.data, paths)?;
 
     save_config_db(&mut config_file, paths).with_context(|| {
         format!(
