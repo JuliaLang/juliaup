@@ -440,6 +440,77 @@ fn link_force_replaces_channel_shim() {
     assert!(shim.symlink_metadata().is_err());
 }
 
+/// An installed Julia version can be replaced as well, even when it is the
+/// default, which `juliaup remove` refuses. Its files are deleted unless
+/// another channel still uses them. The test writes `juliaup.json` itself, so
+/// nothing is downloaded.
+#[cfg(unix)]
+#[test]
+fn link_force_replaces_installed_default_channel() {
+    let env = TestEnv::new();
+    let juliaup_home = env.config_path().parent().unwrap().to_path_buf();
+    let config = serde_json::json!({
+        "Default": "release",
+        "InstalledVersions": {
+            "1.12.0+0.x64": {"Path": "./julia-1.12.0"},
+            "1.10.10+0.x64": {"Path": "./julia-1.10.10"},
+        },
+        "InstalledChannels": {
+            "release": {"Version": "1.12.0+0.x64"},
+            "lts": {"Version": "1.10.10+0.x64"},
+            "1.10": {"Version": "1.10.10+0.x64"},
+            "nightly": {
+                "Path": "./julia-nightly",
+                "Url": "https://example.org/julia-nightly.tar.gz",
+                "LocalETag": "etag",
+                "ServerETag": "etag",
+                "Version": "1.14.0-DEV",
+            },
+        },
+        "Settings": {},
+        "Overrides": [],
+    });
+    for dir in ["julia-1.12.0", "julia-1.10.10", "julia-nightly"] {
+        std::fs::create_dir_all(juliaup_home.join(dir)).unwrap();
+    }
+    std::fs::write(env.config_path(), config.to_string()).unwrap();
+
+    // The new link must not point into the installation that gets deleted.
+    let nightly_julia = juliaup_home.join("julia-nightly").join("julia");
+    std::fs::write(&nightly_julia, "").unwrap();
+    env.juliaup()
+        .args(["link", "--force", "nightly"])
+        .arg(&nightly_julia)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "inside its own Julia installation",
+        ));
+    assert!(juliaup_home.join("julia-nightly").exists());
+
+    for channel in ["release", "lts", "nightly"] {
+        env.juliaup()
+            .args(["link", "--force", channel, "/usr/bin/true"])
+            .assert()
+            .success();
+    }
+
+    let config = read_config(&env);
+    assert_eq!(config["Default"], "release");
+    for channel in ["release", "lts", "nightly"] {
+        assert_eq!(
+            config["InstalledChannels"][channel]["Command"],
+            "/usr/bin/true"
+        );
+    }
+    // `1.10` still uses Julia 1.10.10, so only the other two are deleted.
+    assert!(!juliaup_home.join("julia-1.12.0").exists());
+    assert!(!juliaup_home.join("julia-nightly").exists());
+    assert!(juliaup_home.join("julia-1.10.10").exists());
+    assert!(config["InstalledVersions"].get("1.12.0+0.x64").is_none());
+    assert!(config["InstalledVersions"].get("1.10.10+0.x64").is_some());
+}
+
 /// https://github.com/JuliaLang/juliaup/issues/1171: with channel symlinks
 /// enabled, removing a linked channel failed with `Invalid argument (os error
 /// 22)` because its `julia-<channel>` shim is a script, not a symlink.

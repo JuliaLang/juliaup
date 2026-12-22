@@ -1776,6 +1776,22 @@ pub fn install_non_db_version(
     Ok((channel_data, used_dmg))
 }
 
+/// Deletes the folder of a `DirectDownloadChannel` that is removed or
+/// replaced. Does nothing for other kinds of channels.
+pub fn remove_direct_download_folder(channel: &JuliaupConfigChannel, paths: &GlobalPaths) {
+    if let JuliaupConfigChannel::DirectDownloadChannel { path, .. } = channel {
+        let path_to_delete = paths.juliauphome.join(path);
+
+        let display = path_to_delete.display();
+
+        if let Err(e) = std::fs::remove_dir_all(&path_to_delete) {
+            eprintln!(
+                "WARNING: Failed to delete {display}: {e}. You can try to delete at a later point by running `juliaup gc`."
+            )
+        }
+    }
+}
+
 pub fn garbage_collect_versions(
     prune_linked: bool,
     config_data: &mut JuliaupConfig,
