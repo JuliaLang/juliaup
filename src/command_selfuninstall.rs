@@ -34,8 +34,11 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         Err(e) => eprintln!(" Failed: {e}."),
     };
 
+    // A shell startup file that cannot be updated fails the command, as it does in the installer,
+    // but only once everything else is removed.
     eprint!("Removing PATH modifications in startup scripts.");
-    match run_command_config_modifypath(Some(false), true, paths) {
+    let modifypath_result = run_command_config_modifypath(Some(false), true, paths);
+    match &modifypath_result {
         Ok(_) => eprintln!(" Success."),
         Err(e) => eprintln!(" Failed: {e}."),
     };
@@ -170,7 +173,7 @@ pub fn run_command_selfuninstall(paths: &crate::global_paths::GlobalPaths) -> Re
         JuliaupMessageType::Success,
     );
 
-    Ok(())
+    modifypath_result
 }
 
 #[cfg(not(feature = "selfupdate"))]

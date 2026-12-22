@@ -24,18 +24,20 @@ pub fn run_command_config_modifypath(
                 value_changed = true;
             }
 
-            if value {
-                add_binfolder_to_path_in_shell_scripts(&paths.juliaupselfbin, &paths.juliauphome)?;
+            let modify_result = if value {
+                add_binfolder_to_path_in_shell_scripts(&paths.juliaupselfbin, &paths.juliauphome)
             } else {
-                remove_binfolder_from_path_in_shell_scripts()?;
-            }
+                remove_binfolder_from_path_in_shell_scripts()
+            };
 
+            // Saved even if some files failed, as the others were changed.
             save_config_db(&mut config_file, paths).with_context(|| {
                 format!(
                     "Failed to save configuration file from `config` command at `{}`.",
                     paths.juliaupconfig.display()
                 )
             })?;
+            modify_result?;
 
             if !quiet {
                 if value_changed {
