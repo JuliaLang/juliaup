@@ -980,6 +980,105 @@ pub fn download_version_to_temp(
     Ok(temp_dir)
 }
 
+/// Prefix of the folders in the juliaup home that hold an installation being
+/// replaced, or one that could not be deleted after it was replaced.
+const REPLACED_PREFIX: &str = ".juliaup-replaced-";
+
+fn warn_replaced_not_deleted(path: &Path) {
+    print_juliaup_style(
+        "WARNING",
+        &format!(
+            "Failed to delete the replaced installation at `{}`. \
+             `juliaup gc` deletes it once no Julia session runs from it.",
+            path.display()
+        ),
+        JuliaupMessageType::Warning,
+    );
+}
+
+/// Moves the directory `new` to `target`, replacing any directory there.
+///
+/// The old directory is moved aside before the new one moves in, and deleted
+/// only afterwards, best effort. On Windows a running Julia locks its files, so
+/// the move aside fails and leaves the old installation whole, where deleting
+/// it in place would stop partway.
+fn replace_installation(new: &Path, target: &Path) -> Result<()> {
+    if !target.exists() {
+        return retry_rename(new, target);
+    }
+
+    let parent = target
+        .parent()
+        .ok_or_else(|| anyhow!("`{}` has no parent directory.", target.display()))?;
+    let aside = Builder::new().prefix(REPLACED_PREFIX).tempdir_in(parent)?;
+    let old = aside.path().join("old");
+    retry_rename(target, &old).with_context(|| {
+        format!(
+            "Could not move the installation at `{}` aside to replace it. \
+             Close any Julia session running from it and try again.",
+            target.display()
+        )
+    })?;
+
+    if let Err(e) = retry_rename(new, target) {
+        if let Err(restore_err) = std::fs::rename(&old, target) {
+            let old = aside.keep().join("old");
+            bail!(
+                "{e:#}. Restoring the previous installation failed as well: \
+                 {restore_err}. It is at `{}`.",
+                old.display()
+            );
+        }
+        return Err(e);
+    }
+
+    let aside_path = aside.path().to_path_buf();
+    if aside.close().is_err() {
+        warn_replaced_not_deleted(&aside_path);
+    }
+    Ok(())
+}
+
+/// Deletes the installations left behind by [`replace_installation`] and
+/// returns how many it deleted.
+///
+/// PR and nightly installs replace their folder without the config lock, so
+/// this can delete the old installation of a replace in progress. That replace
+/// then cannot restore it if moving the new one in fails.
+fn remove_replaced_installations(paths: &GlobalPaths) -> Result<usize> {
+    let entries = std::fs::read_dir(&paths.juliauphome).with_context(|| {
+        format!(
+            "Failed to list the juliaup home folder `{}`.",
+            paths.juliauphome.display()
+        )
+    })?;
+
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(REPLACED_PREFIX)
+        {
+            continue;
+        }
+
+        let path = entry.path();
+        if std::fs::remove_dir_all(&path).is_err() {
+            warn_replaced_not_deleted(&path);
+            continue;
+        }
+
+        removed += 1;
+        print_juliaup_style(
+            "Tidyup",
+            &format!("Removed replaced installation {}", path.display()),
+            JuliaupMessageType::Success,
+        );
+    }
+    Ok(removed)
+}
+
 /// Commits a version previously downloaded by [`download_version_to_temp`] into
 /// its final location and registers it in the configuration.
 ///
@@ -1016,17 +1115,9 @@ pub fn commit_version_install(
         )
     })?;
 
-    if target_path.exists() {
-        std::fs::remove_dir_all(&target_path).with_context(|| {
-            format!(
-                "Failed to remove stale installation directory `{}`.",
-                target_path.display()
-            )
-        })?;
-    }
-
-    // keep() consumes the TempDir and returns the path without cleanup
-    retry_rename(&downloaded.keep(), &target_path)?;
+    replace_installation(downloaded.path(), &target_path)?;
+    // the download has moved; nothing is left for the TempDir to delete
+    let _ = downloaded.keep();
 
     let mut rel_path = PathBuf::new();
     rel_path.push(".");
@@ -1255,13 +1346,9 @@ pub fn install_from_url(
 
     // Move into the final location
     let target_path = paths.juliauphome.join(path);
-    if target_path.exists() {
-        std::fs::remove_dir_all(&target_path)?;
-    }
-
-    // keep() consumes the TempDir and returns the path without cleanup
-    // For macOS DMG installs, this preserves the .app bundle structure
-    retry_rename(&temp_dir.keep(), &target_path)?;
+    replace_installation(temp_dir.path(), &target_path)?;
+    // the download has moved; nothing is left for the TempDir to delete
+    let _ = temp_dir.keep();
 
     let binary_path = compute_relative_binary_path(&target_path, path, &paths.juliauphome);
 
@@ -1781,6 +1868,8 @@ pub fn garbage_collect_versions(
     config_data: &mut JuliaupConfig,
     paths: &GlobalPaths,
 ) -> Result<()> {
+    let replaced_removed = remove_replaced_installations(paths)?;
+
     let mut versions_to_uninstall: Vec<String> = Vec::new();
     for (installed_version, detail) in &config_data.installed_versions {
         if config_data.installed_channels.iter().all(|j| match &j.1 {
@@ -1815,7 +1904,7 @@ pub fn garbage_collect_versions(
         }
     }
 
-    if versions_to_uninstall.is_empty() {
+    if versions_to_uninstall.is_empty() && replaced_removed == 0 {
         print_juliaup_style(
             "Tidyup",
             "No unused Julia installations to clean up.",

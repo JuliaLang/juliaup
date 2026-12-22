@@ -210,3 +210,71 @@ fn command_add_multiple_validates_before_downloading() {
         .success()
         .stdout(predicate::str::contains("1.6.4").not());
 }
+
+#[test]
+fn command_add_force_reinstalls_broken_version() {
+    let env = TestEnv::new();
+
+    env.juliaup().args(["add", "1.10.10"]).assert().success();
+
+    // Delete the installed files; 1.10.10 is also the default channel
+    let juliaup_dir = env.depot_path().join("juliaup");
+    for entry in std::fs::read_dir(&juliaup_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("julia-1.10.10")
+        {
+            std::fs::remove_dir_all(path).unwrap();
+        }
+    }
+
+    env.julia()
+        .args(["+1.10.10", "-e", "print(VERSION)"])
+        .assert()
+        .failure();
+
+    env.juliaup()
+        .args(["add", "1.10.10"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("already installed"));
+
+    env.juliaup()
+        .args(["add", "--force", "1.10.10"])
+        .assert()
+        .success();
+
+    env.julia()
+        .args(["+1.10.10", "-e", "print(VERSION)"])
+        .assert()
+        .success()
+        .stdout("1.10.10");
+}
+
+#[test]
+fn command_add_force_refuses_linked_channel() {
+    let env = TestEnv::new();
+    let custom = env.depot_path().join("custom-julia");
+
+    env.juliaup()
+        .arg("link")
+        .arg("release")
+        .arg(&custom)
+        .assert()
+        .success();
+
+    env.juliaup()
+        .args(["add", "--force", "release"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("linked channel or alias"));
+
+    env.juliaup()
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Linked to"));
+}

@@ -96,7 +96,7 @@ fn main() -> Result<()> {
 
     match args {
         Juliaup::Default { channel } => run_command_default(&channel, &paths),
-        Juliaup::Add { channels } => run_command_add_channels(&channels, &paths),
+        Juliaup::Add { channels, force } => run_command_add_channels(&channels, force, &paths),
         Juliaup::Remove { channels } => run_command_remove(&channels, &paths),
         Juliaup::Status {} => run_command_status(&paths),
         Juliaup::Update { channel } => run_command_update(&channel, &paths),

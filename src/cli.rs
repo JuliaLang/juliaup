@@ -27,6 +27,9 @@ pub enum Juliaup {
     Add {
         #[clap(required = true)]
         channels: Vec<String>,
+        /// Download again even if already installed, replacing the installed files
+        #[clap(short, long)]
+        force: bool,
     },
     /// Link an existing Julia binary or channel to a custom channel name
     Link {
