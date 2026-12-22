@@ -20,6 +20,7 @@ use crate::utils::get_juliaprs_base_url;
 use crate::utils::get_juliaserver_base_url;
 use crate::utils::is_valid_julia_path;
 use crate::utils::retry_rename;
+use crate::utils::temp_file_replacing;
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
 use crate::versions_file::load_versions_db;
 use anyhow::{anyhow, bail, Context, Error, Result};
@@ -2659,7 +2660,7 @@ pub fn update_version_db(
                 )
             })?;
 
-            let temp_path = tempfile::NamedTempFile::new_in(versiondb_parent)
+            let temp_path = temp_file_replacing(&paths.versiondb, versiondb_parent)
                 .with_context(|| {
                     format!(
                         "Failed to create temporary version db file in `{}`.",
