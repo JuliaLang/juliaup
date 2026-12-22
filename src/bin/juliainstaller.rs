@@ -100,20 +100,102 @@ fn run_individual_config_wizard(
 }
 
 #[cfg(feature = "selfupdate")]
-fn is_juliaup_installed() -> bool {
+struct ExistingJuliaup {
+    path: Option<std::path::PathBuf>,
+    version: Option<semver::Version>,
+}
+
+/// Return the path to the first executable `juliaup` in a PATH directory,
+/// the one `execvp` would run.
+#[cfg(feature = "selfupdate")]
+fn find_juliaup_on_path() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = std::env::var_os("PATH")?;
+
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("juliaup"))
+        .find(|candidate| {
+            candidate
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+}
+
+/// Check if Juliaup is already installed: we consider it installed if
+/// `juliaup --version` on PATH succeeds.
+#[cfg(feature = "selfupdate")]
+fn find_existing_juliaup() -> Option<ExistingJuliaup> {
     use std::process::Stdio;
 
-    let exit_status = std::process::Command::new("juliaup")
-        .args(["--version"])
-        .stdout(Stdio::null())
+    let path = find_juliaup_on_path();
+
+    let program = path.as_deref().unwrap_or(std::path::Path::new("juliaup"));
+
+    let output = std::process::Command::new(program)
+        .arg("--version")
         .stderr(Stdio::null())
         .stdin(Stdio::null())
-        .status();
+        .output()
+        .ok()?;
 
-    match exit_status {
-        Ok(status) => status.success(),
-        Err(_) => false, // failed to execute `juliaup` command
+    if !output.status.success() {
+        return None;
     }
+
+    // The output looks like "Juliaup 1.19.8".
+    let version = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .strip_prefix("Juliaup ")
+        .and_then(|v| semver::Version::parse(v).ok());
+
+    Some(ExistingJuliaup { path, version })
+}
+
+#[cfg(feature = "selfupdate")]
+fn print_existing_juliaup(existing: &ExistingJuliaup) {
+    use console::style;
+
+    let name = match &existing.version {
+        Some(version) => format!("Juliaup {version}"),
+        None => "Juliaup".to_string(),
+    };
+
+    match &existing.path {
+        Some(path) => {
+            println!("{name} is already installed at:");
+            println!();
+            println!("  {}", path.display());
+        }
+        None => println!("{name} is already installed on this system."),
+    }
+    println!();
+
+    println!(
+        "This installer would install Juliaup {}, but you do not need to",
+        env!("CARGO_PKG_VERSION")
+    );
+    println!("reinstall to update:");
+    println!();
+    println!(
+        "  {}          updates Julia",
+        style("juliaup update").bold()
+    );
+    println!(
+        "  {}     updates Juliaup",
+        style("juliaup self update").bold()
+    );
+    println!();
+
+    // Package manager builds lack self-update and self-uninstall.
+    println!("If you installed Juliaup with a package manager such as Homebrew,");
+    println!("update Juliaup with that package manager instead.");
+    println!();
+    println!(
+        "To reinstall Juliaup, uninstall it with {} or your",
+        style("juliaup self uninstall").bold()
+    );
+    println!("package manager, then run this installer again.");
 }
 
 #[derive(Parser)]
@@ -291,12 +373,8 @@ pub fn main() -> Result<()> {
     println!("{}", style("Welcome to Julia!").bold());
     println!();
 
-    if is_juliaup_installed() {
-        println!("It seems that Juliaup is already installed on this system. Please remove the previous installation of Juliaup before you try to install a new version.");
-        println!(
-            "You can uninstall Juliaup with {}",
-            style("juliaup self uninstall").bold()
-        );
+    if let Some(existing) = find_existing_juliaup() {
+        print_existing_juliaup(&existing);
         return Ok(());
     }
 
