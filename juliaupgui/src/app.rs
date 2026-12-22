@@ -2540,30 +2540,39 @@ fn launch_default_terminal(spec: &LaunchSpec) -> Result<(), String> {
     launch_windows_console(spec)
 }
 
+/// Terminal emulators tried in order when none is configured, each with the
+/// flag that precedes the command it runs.
+#[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
+const DEFAULT_TERMINALS: [(&str, &str); 5] = [
+    ("x-terminal-emulator", "-e"),
+    ("gnome-terminal", "--"),
+    ("konsole", "-e"),
+    ("xfce4-terminal", "-e"),
+    ("xterm", "-e"),
+];
+
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn launch_default_terminal(full_cmd: &str) -> Result<(), String> {
-    let terminals = [
-        ("x-terminal-emulator", vec!["-e"]),
-        ("gnome-terminal", vec!["--"]),
-        ("konsole", vec!["-e"]),
-        ("xfce4-terminal", vec!["-e"]),
-        ("xterm", vec!["-e"]),
-    ];
-    for (term, prefix_args) in &terminals {
+    spawn_default_terminal(full_cmd, |cmd| cmd.spawn().map(|_| ()))
+}
+
+/// Run `full_cmd` in the first of `DEFAULT_TERMINALS` that `spawn` starts.
+/// Fail if none starts rather than run Julia directly, where it would share
+/// the terminal that started the GUI, or have none. Tests pass a `spawn`
+/// that starts nothing.
+#[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
+fn spawn_default_terminal(
+    full_cmd: &str,
+    mut spawn: impl FnMut(&mut std::process::Command) -> std::io::Result<()>,
+) -> Result<(), String> {
+    for (term, flag) in DEFAULT_TERMINALS {
         let mut cmd = std::process::Command::new(term);
-        for a in prefix_args {
-            cmd.arg(a);
-        }
-        cmd.arg("sh").arg("-c").arg(full_cmd);
-        if cmd.spawn().is_ok() {
+        cmd.args([flag, "sh", "-c", full_cmd]);
+        if spawn(&mut cmd).is_ok() {
             return Ok(());
         }
     }
-    std::process::Command::new("sh")
-        .args(["-c", full_cmd])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Could not find a terminal emulator: {e}"))
+    Err("No terminal emulator found; set one in Configuration → Terminal application".to_string())
 }
 
 fn default_terminal_hint() -> &'static str {
@@ -3876,6 +3885,50 @@ mod tests {
         assert_ne!(colors[0], colors[1]);
         assert_ne!(colors[1], colors[2]);
         assert_ne!(colors[0], colors[2]);
+    }
+
+    // ── spawn_default_terminal ───────────────────────────────────────────
+
+    /// A `spawn` for a system that has only the programs in `installed`; it
+    /// records each command line it would start.
+    fn spawn_if_installed<'a>(
+        installed: &'a [&'a str],
+        started: &'a mut Vec<Vec<String>>,
+    ) -> impl FnMut(&mut std::process::Command) -> std::io::Result<()> + 'a {
+        move |cmd| {
+            if !installed.iter().any(|p| cmd.get_program() == *p) {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            let command_line = std::iter::once(cmd.get_program()).chain(cmd.get_args());
+            started.push(
+                command_line
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .collect(),
+            );
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn default_terminal_is_the_first_installed_candidate() {
+        let mut started = Vec::new();
+        let installed = ["sh", "konsole", "xterm"];
+        let result = spawn_default_terminal("julia", spawn_if_installed(&installed, &mut started));
+
+        assert_eq!(result, Ok(()));
+        assert_eq!(started, [["konsole", "-e", "sh", "-c", "julia"]]);
+    }
+
+    #[test]
+    fn default_terminal_errors_instead_of_running_julia_without_one() {
+        let mut started = Vec::new();
+        let result = spawn_default_terminal("julia", spawn_if_installed(&["sh"], &mut started));
+
+        assert!(started.is_empty(), "started {started:?}");
+        assert_eq!(
+            result.unwrap_err(),
+            "No terminal emulator found; set one in Configuration → Terminal application"
+        );
     }
 
     // ── default_terminal_hint ────────────────────────────────────────────
