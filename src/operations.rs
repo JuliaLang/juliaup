@@ -1839,11 +1839,39 @@ pub fn garbage_collect_versions(
     Ok(())
 }
 
-/// Removes the entry that `create_symlink` put at `symlink_path` and returns
-/// what it pointed to, or `None` if there was no entry. For a linked channel
-/// the entry is a shell script shim instead of a symlink, and the shim's own
-/// path is returned.
-fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
+/// What `_remove_symlink` did with the entry at the given path.
+#[derive(Debug, PartialEq)]
+enum SymlinkRemoval {
+    /// There was no entry.
+    Missing,
+    /// The entry was deleted. Holds the target of the symlink or, for a linked
+    /// channel, the command run by its shim.
+    Deleted(PathBuf),
+    /// The entry was kept, because juliaup did not create it.
+    Kept,
+}
+
+/// Returns the command run by the shim at `path`, or `None` if the file is not a
+/// shim written by `create_linked_channel_shim`.
+fn read_shim_command(path: &Path) -> Option<PathBuf> {
+    let content = std::fs::read_to_string(path).ok()?;
+    let command = content
+        .strip_prefix("#!/bin/sh\n")?
+        .strip_suffix(" \"$@\"\n")?
+        .trim_end();
+
+    // Require a single line with an absolute path, because `juliaup link` stores
+    // one, while a user's own script may run `exec julia "$@"`.
+    if !command.starts_with('/') || command.contains('\n') {
+        return None;
+    }
+    Some(PathBuf::from(command))
+}
+
+/// Removes the entry that `create_symlink` put at `symlink_path`: a symlink, or
+/// a shell script shim for a linked channel. Any other file is kept, because the
+/// user may have their own files in the bin dir, e.g. `~/.local/bin`.
+fn _remove_symlink(symlink_path: &Path) -> Result<SymlinkRemoval> {
     let parent = symlink_path.parent().ok_or_else(|| {
         anyhow!(
             "Symlink path `{}` has no parent directory.",
@@ -1863,7 +1891,7 @@ fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
     // target was deleted must still be removed before it can be recreated.
     let metadata = match std::fs::symlink_metadata(symlink_path) {
         Ok(metadata) => metadata,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SymlinkRemoval::Missing),
         Err(e) => {
             return Err(e).with_context(|| {
                 format!(
@@ -1883,8 +1911,13 @@ fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
                 symlink_path.display()
             )
         })?
+    } else if metadata.is_file() {
+        match read_shim_command(symlink_path) {
+            Some(command) => command,
+            None => return Ok(SymlinkRemoval::Kept),
+        }
     } else {
-        symlink_path.to_path_buf()
+        return Ok(SymlinkRemoval::Kept);
     };
 
     std::fs::remove_file(symlink_path).with_context(|| {
@@ -1894,7 +1927,7 @@ fn _remove_symlink(symlink_path: &Path) -> Result<Option<PathBuf>> {
         )
     })?;
 
-    Ok(Some(prev_target))
+    Ok(SymlinkRemoval::Deleted(prev_target))
 }
 
 pub fn remove_symlink(symlink_name: &String) -> Result<()> {
@@ -1902,13 +1935,13 @@ pub fn remove_symlink(symlink_name: &String) -> Result<()> {
         .with_context(|| "Failed to retrieve binary directory while trying to remove a symlink.")?
         .join(symlink_name);
 
-    print_juliaup_style(
-        "Deleting",
-        &format!("symlink {}.", symlink_name),
-        JuliaupMessageType::Progress,
-    );
-
-    _remove_symlink(&symlink_path)?;
+    if let SymlinkRemoval::Deleted(_) = _remove_symlink(&symlink_path)? {
+        print_juliaup_style(
+            "Deleting",
+            &format!("symlink {}.", symlink_name),
+            JuliaupMessageType::Progress,
+        );
+    }
 
     Ok(())
 }
@@ -2059,7 +2092,18 @@ pub fn create_symlink(
         .with_context(|| "Failed to retrieve binary directory while trying to create a symlink.")?;
 
     let symlink_path = symlink_folder.join(symlink_name);
-    let updating = _remove_symlink(&symlink_path)?;
+    let updating = match _remove_symlink(&symlink_path)? {
+        SymlinkRemoval::Missing => None,
+        SymlinkRemoval::Deleted(prev_target) => Some(prev_target),
+        // Ignore the file for an alias, because an alias gets no symlink.
+        SymlinkRemoval::Kept if matches!(channel, JuliaupConfigChannel::AliasChannel { .. }) => {
+            return Ok(())
+        }
+        SymlinkRemoval::Kept => bail!(
+            "`{}` was not created by juliaup. Move or delete it, so that juliaup can create a symlink there.",
+            symlink_path.display()
+        ),
+    };
 
     match channel {
         JuliaupConfigChannel::SystemChannel { version } => {
@@ -3413,7 +3457,10 @@ mod tests {
         let symlink_path = dir.path().join("julia-nightly");
         std::os::unix::fs::symlink(&target, &symlink_path)?;
 
-        assert_eq!(_remove_symlink(&symlink_path)?, Some(target));
+        assert_eq!(
+            _remove_symlink(&symlink_path)?,
+            SymlinkRemoval::Deleted(target)
+        );
         assert!(std::fs::symlink_metadata(&symlink_path).is_err());
         Ok(())
     }
@@ -3425,10 +3472,47 @@ mod tests {
     fn remove_symlink_removes_shim_file() -> Result<()> {
         let dir = tempfile::TempDir::new()?;
         let shim_path = dir.path().join("julia-mylink");
-        std::fs::write(&shim_path, "#!/bin/sh\n")?;
 
-        assert_eq!(_remove_symlink(&shim_path)?, Some(shim_path.clone()));
-        assert!(std::fs::symlink_metadata(&shim_path).is_err());
+        for (args, command) in [
+            (vec![], "/opt/julia"),
+            (vec!["--project".to_string()], "/opt/julia --project"),
+        ] {
+            create_linked_channel_shim(
+                "/opt/julia",
+                &Some(args),
+                "julia-mylink",
+                &shim_path,
+                &None,
+            )?;
+
+            assert_eq!(
+                _remove_symlink(&shim_path)?,
+                SymlinkRemoval::Deleted(PathBuf::from(command))
+            );
+            assert!(std::fs::symlink_metadata(&shim_path).is_err());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_symlink_keeps_user_files() -> Result<()> {
+        let dir = tempfile::TempDir::new()?;
+        let path = dir.path().join("julia-mylink");
+
+        let user_files: [&[u8]; 5] = [
+            b"",
+            b"#!/bin/sh\n",
+            b"#!/bin/sh\nexec /opt/julia \"$@\"\n",
+            b"#!/bin/sh\n/opt/setup\n/opt/julia \"$@\"\n",
+            b"\x7fELF\xff",
+        ];
+        for content in user_files {
+            std::fs::write(&path, content)?;
+
+            assert_eq!(_remove_symlink(&path)?, SymlinkRemoval::Kept);
+            assert_eq!(std::fs::read(&path)?, content);
+        }
         Ok(())
     }
 

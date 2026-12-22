@@ -308,3 +308,83 @@ fn alias_update_resolves_target() {
         .success()
         .stderr(predicate::str::contains("Checking for new Julia versions"));
 }
+
+/// A wrapper script such as a user may keep in the bin dir, which can be a
+/// shared directory like `~/.local/bin`. Only `exec` tells it from the shim that
+/// juliaup writes for a linked channel.
+#[cfg(unix)]
+const USER_SCRIPT: &str = "#!/bin/sh\nexec /opt/julia/bin/julia \"$@\"\n";
+
+#[cfg(unix)]
+#[test]
+fn link_fails_on_user_file_in_bin_dir() {
+    let env = TestEnv::new();
+    let bin_dir = assert_fs::TempDir::new().unwrap();
+    let user_file = bin_dir.path().join("julia-dev");
+    std::fs::write(&user_file, USER_SCRIPT).unwrap();
+
+    env.juliaup()
+        .env("JULIAUP_BIN_DIR", bin_dir.path())
+        .args(["config", "channelsymlinks", "true"])
+        .assert()
+        .success();
+    env.juliaup()
+        .env("JULIAUP_BIN_DIR", bin_dir.path())
+        .args(["link", "dev", "/usr/bin/true"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("was not created by juliaup"));
+
+    assert_eq!(std::fs::read_to_string(&user_file).unwrap(), USER_SCRIPT);
+}
+
+/// Expect success, because a user's file must not block removing the channel.
+#[cfg(unix)]
+#[test]
+fn remove_keeps_user_file_in_bin_dir() {
+    let env = TestEnv::new();
+    let bin_dir = assert_fs::TempDir::new().unwrap();
+    let user_file = bin_dir.path().join("julia-dev");
+    std::fs::write(&user_file, USER_SCRIPT).unwrap();
+
+    env.juliaup()
+        .env("JULIAUP_BIN_DIR", bin_dir.path())
+        .args(["link", "dev", "/usr/bin/true"])
+        .assert()
+        .success();
+    env.juliaup()
+        .env("JULIAUP_BIN_DIR", bin_dir.path())
+        .args(["remove", "dev"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("Deleting").not());
+
+    assert_eq!(std::fs::read_to_string(&user_file).unwrap(), USER_SCRIPT);
+    let config = std::fs::read_to_string(env.config_path()).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+    assert!(config["InstalledChannels"].get("dev").is_none());
+}
+
+/// Expect success, because juliaup creates no symlink for an alias, so a user's
+/// file with that name is not in the way.
+#[cfg(unix)]
+#[test]
+fn channelsymlinks_ignores_user_file_named_like_alias() {
+    let env = TestEnv::new();
+    let bin_dir = assert_fs::TempDir::new().unwrap();
+    let user_file = bin_dir.path().join("julia-r");
+    std::fs::write(&user_file, USER_SCRIPT).unwrap();
+
+    env.juliaup()
+        .env("JULIAUP_BIN_DIR", bin_dir.path())
+        .args(["link", "r", "+release"])
+        .assert()
+        .success();
+    env.juliaup()
+        .env("JULIAUP_BIN_DIR", bin_dir.path())
+        .args(["config", "channelsymlinks", "true"])
+        .assert()
+        .success();
+
+    assert_eq!(std::fs::read_to_string(&user_file).unwrap(), USER_SCRIPT);
+}
