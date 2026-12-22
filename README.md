@@ -52,7 +52,7 @@ curl -fsSL https://install.julialang.org | sh -s -- <ARGS>
 
 Here `<ARGS>` should be replaced with one or more of the following arguments:
 - `--yes` (or `-y`): Run the installer in a non-interactive mode. All configuration values use their default.
-- `--default-channel <NAME>`: Configure the default channel. For example `--default-channel lts` would install the `lts` channel and configure it as the default.
+- `--default-channel <NAME>`: Configure the default channel. For example `--default-channel lts` would install the `lts` channel and configure it as the default. Defaults to `release`, or to `nightly` on platforms without a Julia release yet (riscv64 Linux, until Julia 1.14).
 - `--path` (or `-p`): Install `juliaup` in a custom location.
     - For example, if you want to install `juliaup` into `~/my/desired/juliaup/path`, you would run the following command: `curl -fsSL https://install.julialang.org | sh -s -- --path ~/my/desired/juliaup/path`
 - `--add-to-path <yes|no|0|1>`: Control whether the installer modifies shell startup files to add the Juliaup bin directory to `PATH`. Defaults to `yes`.
@@ -127,10 +127,12 @@ Here are some of the things you can do with `juliaup`:
 - `juliaup update release` updates the `release` channel to the latest version.
 - `juliaup status` shows you which Julia versions you have installed and which one is configured as the default.
 - `juliaup add 1.5.1` adds Julia 1.5.1 to your system (it can then be launched via the command `julia +1.5.1`).
+- `juliaup add 1.10 1.11` adds several channels at once.
 - `juliaup default 1.5.3` configures the `julia` command to start Julia 1.5.3.
 - `juliaup default 1.6` configures the `julia` command to start the latest 1.6.x version of Julia you have installed on your system (and inform you if there is a newer version in 1.6.x available).
 - `juliaup default release` configures the `julia` command to start the latest stable version of Julia (this is also the default value).
 - `juliaup remove 1.5.3` deletes Julia 1.5.3 from your system.
+- `juliaup remove 1.5.3 1.6.1` deletes several channels at once, and `juliaup remove 'pr*'` deletes every installed channel matching the pattern (the default channel and channels used in overrides are skipped).
 - `juliaup add 1.6.1~x86` installs the 32 bit version of Julia 1.6.1 on your system.
 - `juliaup default 1.6~x86` configures the `julia` command to start the latest 1.6.x 32 bit version of Julia you have installed on your system.
 - `juliaup link dev ~/juliasrc/julia` configures the `dev` channel to use a binary that you provide that is located at `~/juliasrc/julia`. You can then use `dev` as if it was a system provided channel, i.e. make it the default or use it with the `+` version selector. You can use other names than `dev` and link as many versions into `juliaup` as you want.
@@ -159,6 +161,7 @@ The available system provided channels are:
 - `nightly`: always points to the latest build from the `master` branch in the Julia repository.
 - `x.y-nightly`: always points to the latest build from the `release-x.y` branch in the Julia repository, e.g. `1.11-nightly` gives the latest build on the `release-1.11` branch. `juliaup list` shows which release branches currently have nightly builds.
 - `nightly+variant` and `x.y-nightly+variant`: a build variant of a nightly channel, i.e. the same sources built with a different configuration. Current variants are `opt` (optimized with PGO, LTO and BOLT), `assert` (with assertions enabled, for debugging Julia itself) and `nogpl` (without GPL-licensed libraries). `juliaup list` shows the ones available for your platform, e.g. `nightly+opt` or `1.13-nightly+nogpl`.
+- `channel+variant` for releases from Julia 1.14 on, e.g. `release+opt`, `1.14+opt` or `1.14.0+assert`: the build variant of the version the channel points to (only `opt` and `assert`), where that version has one for your platform.
 - `pr{number}` (e.g. `pr123`): points to the latest successful build of a PR branch (https://github.com/JuliaLang/julia/pull/{number}). Only available if CI has successfully built Julia on that branch within roughly the last 90 days: PR builds expire, but re-running CI on the pull request uploads fresh ones.
 - specific versions, e.g. `1.5.4`.
 - minor version channels, e.g. `1.5`.
@@ -166,13 +169,14 @@ The available system provided channels are:
 
 Builds that combine several variants are named by chaining them, e.g. `nightly+assert+opt`.
 Use the channel name exactly as `juliaup list` shows it: `nightly+opt+assert` is not accepted.
-Variants are not available for releases or PR builds.
+Variants are not available for PR builds.
+Variant channels, of both nightlies and releases, are experimental: their names may change, and they may be temporarily unavailable while the way Julia publishes them changes.
 
-All of these channels can be combined with the `~x86`, `~x64` or `~aarch64` suffix to download a specific platform version, e.g. `nightly+opt~x64`.
+All of these channels can be combined with the `~x86`, `~x64`, `~aarch64` or `~riscv64` suffix to download a specific platform version, e.g. `nightly+opt~x64`.
 
 ## Juliaup GUI
 
-Juliaup includes a graphical application for managing Julia versions. It is installed alongside `juliaup` by all of the official installers on Windows, Mac, Linux, and FreeBSD, and can be started with
+Juliaup includes a graphical application for managing Julia versions. It is installed alongside `juliaup` by all of the official installers on Windows, Mac, Linux (except riscv64), and FreeBSD, and can be started with
 
 ```
 juliaup gui
@@ -193,6 +197,18 @@ On Linux the GUI is a graphical program like any other and needs a desktop sessi
 To launch the default Julia version simply run `julia` in your terminal.
 
 To launch a specific Julia version, say in channel `release`, run `julia +release`.
+
+On Unix-like platforms, `juliaup config channelsymlinks true` creates a
+separate executable name for each installed channel. These entries are named
+`julia-<CHANNEL>`, for example `julia-release`, and point to the Julia version
+for that channel.
+
+Juliaup creates these channel symlinks in the directory returned by
+`JULIAUP_BIN_DIR` when that environment variable is set. If `JULIAUP_BIN_DIR`
+contains multiple entries separated like `PATH`, Juliaup uses the first entry.
+When `JULIAUP_BIN_DIR` is not set, Juliaup uses the directory containing the
+running `juliaup` executable if that directory is inside the user's home
+directory; otherwise it uses `~/.local/bin`.
 
 ## Overrides
 

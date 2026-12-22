@@ -4,7 +4,9 @@
 //! from the versions database (`release`, `lts`, `1.13`, `1.13.2`, ...), a
 //! nightly channel (`nightly` for `master`, `1.13-nightly` for `release-1.13`)
 //! or a pull request build (`pr12345`). Variants (`+opt`, `+assert+opt`) select
-//! a build configuration of a nightly channel, see `nightlies_db`. The optional
+//! a build configuration of a nightly channel, see `nightlies_db`, or of a
+//! release, where the versions database lists `1.14+opt` like any other
+//! channel. The optional
 //! arch suffix (`x64`, `x86`, `aarch64`) selects a build for another
 //! architecture, e.g. `nightly~x86`.
 //!
@@ -13,6 +15,8 @@
 //! (for `Db` channels) or by the build server (for nightly and PR channels).
 
 use anyhow::{bail, Result};
+use semver::Prerelease;
+use std::cmp::Ordering;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +150,56 @@ pub fn is_pr_channel(channel: &str) -> bool {
     ChannelName::parse(channel).is_ok_and(|name| name.is_pr())
 }
 
+/// Channel order for listings. Bases come in this order:
+///
+/// 1. Versions, component by component, each before the versions it covers;
+///    prereleases before their release, in semver order:
+///    `1`, `1.5`, `1.5.0-beta1`, `1.5.0-rc2`, `1.5.0`, `1.5.1`, `1.10`.
+/// 2. Other database channels by name: `alpha`, `lts`, `release`.
+/// 3. `x.y-nightly` by series, then `nightly`.
+/// 4. `pr<number>` by number.
+///
+/// Under one base come the plain channel, its `~arch` forms, then each
+/// `+variant` and its `~arch` forms.
+pub fn cmp_channel_names(a: &str, b: &str) -> Ordering {
+    sort_key(a).cmp(&sort_key(b)).then_with(|| a.cmp(b))
+}
+
+// Declaration order is sort order (derived `Ord`), see `cmp_channel_names`.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SortBase {
+    // components, prerelease
+    Version(Vec<u64>, Prerelease),
+    Named(String),
+    // `nightly` (no series) sorts after every `x.y-nightly`
+    Nightly(bool, Option<(u64, u64)>),
+    Pr(u64),
+}
+
+fn sort_key(channel: &str) -> (SortBase, Vec<String>, Option<String>) {
+    let Ok(name) = ChannelName::parse(channel) else {
+        return (SortBase::Named(channel.to_string()), Vec::new(), None);
+    };
+    let base = match name.base {
+        ChannelBase::Db(base) => version_sort_base(&base).unwrap_or(SortBase::Named(base)),
+        ChannelBase::Nightly { series } => SortBase::Nightly(series.is_none(), series),
+        ChannelBase::Pr(number) => SortBase::Pr(number),
+    };
+    (base, name.variants, name.arch)
+}
+
+fn version_sort_base(base: &str) -> Option<SortBase> {
+    let (numbers, prerelease) = base.split_once('-').unwrap_or((base, ""));
+    let components = numbers
+        .split('.')
+        .map(|component| component.parse().ok())
+        .collect::<Option<Vec<u64>>>()?;
+    Some(SortBase::Version(
+        components,
+        Prerelease::new(prerelease).ok()?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,6 +294,45 @@ mod tests {
         ] {
             assert!(ChannelName::parse(channel).is_err(), "{channel:?}");
         }
+    }
+
+    #[test]
+    fn sorts_channel_names() {
+        let expected = [
+            "1",
+            "1~x64",
+            "1.5",
+            "1.5~x64",
+            "1.5~x86",
+            "1.5+opt",
+            "1.5+opt~x64",
+            "1.5.0-beta1",
+            "1.5.0-beta1~x64",
+            "1.5.0-rc2",
+            "1.5.0",
+            "1.5.0~x64",
+            "1.5.1",
+            "1.10",
+            "alpha",
+            "alpha~x64",
+            "alpha+opt",
+            "lts",
+            "release",
+            "release~aarch64",
+            "1.12-nightly",
+            "1.12-nightly~x64",
+            "1.12-nightly+assert",
+            "1.13-nightly",
+            "nightly",
+            "nightly~x64",
+            "pr9",
+            "pr123",
+            "pr123~x64",
+        ];
+        let mut names = expected;
+        names.reverse();
+        names.sort_by(|a, b| cmp_channel_names(a, b));
+        assert_eq!(names, expected);
     }
 
     #[test]

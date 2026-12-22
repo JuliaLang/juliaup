@@ -21,6 +21,7 @@ use crate::utils::get_juliaserver_base_url;
 use crate::utils::is_valid_julia_path;
 use crate::utils::retry_rename;
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
+use crate::versions_file::load_versions_db;
 use anyhow::{anyhow, bail, Context, Error, Result};
 use bstr::ByteSlice;
 use bstr::ByteVec;
@@ -116,22 +117,37 @@ where
             })?
             .path();
     }
+    move_into_place(&source, dst)
+}
+
+/// Moves the directory `source` to `dst`. A non-empty `dst` is moved aside
+/// first and restored if the move fails. Renames are retried because
+/// antivirus scanners on Windows briefly lock freshly extracted files.
+#[cfg(not(target_os = "freebsd"))]
+fn move_into_place(source: &Path, dst: &Path) -> Result<()> {
+    // An empty `dst` holds nothing to restore. Remove it, because Windows
+    // cannot rename onto an existing directory.
+    if std::fs::read_dir(dst).is_ok_and(|mut entries| entries.next().is_none()) {
+        std::fs::remove_dir(dst)
+            .with_context(|| format!("Failed to remove empty directory '{}'.", dst.display()))?;
+    }
+
     if dst.exists() {
         // Move the existing installation aside so we can restore it on failure.
         let backup = tempfile::Builder::new()
             .prefix(".juliaup-backup-")
             .tempdir_in(dst.parent().unwrap_or_else(|| Path::new("..")))?;
         let backup_path = backup.path().join("old");
-        std::fs::rename(dst, &backup_path).with_context(|| {
+        retry_rename(dst, &backup_path).with_context(|| {
             format!(
                 "Failed to back up existing directory '{}' before update.",
                 dst.display()
             )
         })?;
 
-        if let Err(e) = std::fs::rename(&source, dst) {
+        if let Err(e) = retry_rename(source, dst) {
             // Restore the previous installation.
-            if let Err(restore_err) = std::fs::rename(&backup_path, dst) {
+            if let Err(restore_err) = retry_rename(&backup_path, dst) {
                 bail!(
                     "Failed to install to '{}': {:#}. \
                      Additionally, restoring the previous installation failed: {:#}. \
@@ -151,7 +167,7 @@ where
         }
         // Success — backup is cleaned up automatically when `backup` is dropped.
     } else {
-        std::fs::rename(&source, dst)
+        retry_rename(source, dst)
             .with_context(|| format!("Failed to move extracted archive to '{}'", dst.display()))?;
     }
     Ok(())
@@ -308,9 +324,8 @@ fn download_extract_dmg(url: &str, target_path: &Path, require_etag: bool) -> Re
     }
 
     log::debug!("Downloading DMG from url `{}`.", url);
-    let response = http_client()?
-        .get(url)
-        .send()
+    let client = http_client()?;
+    let response = crate::download::send(&client, url)
         .with_context(|| format!("Failed to download from url `{}`.", url))?;
 
     if !response.status().is_success() {
@@ -336,7 +351,8 @@ fn download_extract_dmg(url: &str, target_path: &Path, require_etag: bool) -> Re
     let temp_dmg = Builder::new().prefix("julia-").suffix(".dmg").tempfile()?;
 
     let mut dmg_file = File::create(temp_dmg.path())?;
-    std::io::copy(&mut pb.wrap_read(response), &mut dmg_file)?;
+    let body = crate::download::resumable(&client, response);
+    std::io::copy(&mut pb.wrap_read(body), &mut dmg_file)?;
     dmg_file.flush()?;
     drop(dmg_file);
 
@@ -480,10 +496,26 @@ fn download_extract_archive(
     require_etag: bool,
 ) -> Result<String> {
     log::debug!("Downloading from url `{}`.", url);
-    let response = http_client()?
-        .get(url)
-        .send()
+    let client = http_client()?;
+    let response = crate::download::send(&client, url)
         .with_context(|| format!("Failed to download from url `{}`.", url))?;
+
+    // Error responses usually lack an ETag, so check this first to report the
+    // status rather than a missing ETag or a corrupt archive.
+    let status = response.status();
+    if !status.is_success() {
+        let hint = match status.as_u16() {
+            404 => "Resource not found",
+            503 => "Service temporarily unavailable, please try again later",
+            _ => "Unexpected server error",
+        };
+        bail!(
+            "Failed to download from `{}`: HTTP {} - {}",
+            url,
+            status,
+            hint
+        );
+    }
 
     let content_length = response.content_length();
 
@@ -504,7 +536,7 @@ fn download_extract_archive(
         .unwrap_or_default();
 
     validate_artifact_etag(&last_modified, url, require_etag)?;
-    let response_with_pb = pb.wrap_read(response);
+    let response_with_pb = pb.wrap_read(crate::download::resumable(&client, response));
 
     unpack_sans_parent(response_with_pb, target_path, levels_to_skip)
         .with_context(|| format!("Failed to extract downloaded file from url `{}`.", url))?;
@@ -569,7 +601,7 @@ fn download_extract_archive(
         .Headers()
         .ok()
         .and_then(|headers| headers.Lookup(&HSTRING::from("etag")).ok())
-        .map(|etag| etag.to_string())
+        .map(|etag| etag.to_string_lossy())
         .unwrap_or_default();
 
     validate_artifact_etag(&last_modified, url, require_etag)?;
@@ -631,9 +663,7 @@ fn download_extract_archive(
 
 #[cfg(not(windows))]
 pub fn download_juliaup_version(url: &str) -> Result<Version> {
-    let response = http_client()?
-        .get(url)
-        .send()
+    let response = crate::download::send(&http_client()?, url)
         .with_context(|| format!("Failed to download from url `{}`.", url))?;
 
     let status = response.status();
@@ -667,9 +697,7 @@ pub fn download_juliaup_version(url: &str) -> Result<Version> {
 
 #[cfg(not(windows))]
 pub fn download_versiondb(url: &str, path: &Path) -> Result<()> {
-    let mut response = http_client()?
-        .get(url)
-        .send()
+    let mut response = crate::download::send(&http_client()?, url)
         .with_context(|| format!("Failed to download from url `{}`.", url))?;
 
     let status = response.status();
@@ -725,7 +753,7 @@ pub fn download_juliaup_version(url: &str) -> Result<Version> {
     let response = async_op
         .join()
         .with_context(|| "Failed on http_client.GetStringAsync.get")?
-        .to_string();
+        .to_string_lossy();
 
     let trimmed_response = response.trim();
 
@@ -751,7 +779,7 @@ pub fn download_versiondb(url: &str, path: &Path) -> Result<()> {
         .with_context(|| "Failed to download version db step 1.")?
         .join()
         .with_context(|| "Failed to download version db step 2.")?
-        .to_string();
+        .to_string_lossy();
 
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -1025,6 +1053,8 @@ pub fn default_arch() -> Result<String> {
         Ok("x64".to_string())
     } else if cfg!(target_arch = "x86") {
         Ok("x86".to_string())
+    } else if cfg!(target_arch = "riscv64") {
+        Ok("riscv64".to_string())
     } else {
         bail!("Unsupported architecture for nightly channel.")
     }
@@ -1052,6 +1082,8 @@ pub fn compatible_archs() -> Result<Vec<String>> {
         }
     } else if cfg!(target_arch = "aarch64") {
         Ok(vec!["aarch64".to_string()])
+    } else if cfg!(target_arch = "riscv64") {
+        Ok(vec!["riscv64".to_string()])
     } else {
         bail!("Unsupported architecture for nightly channel.")
     }
@@ -1080,6 +1112,7 @@ pub fn build_file_platform(arch: &str) -> Result<&'static str> {
         "x64" => "linux-x86_64",
         "x86" => "linux-i686",
         "aarch64" => "linux-aarch64",
+        "riscv64" => "linux-riscv64",
         _ => bail!("Unsupported architecture for nightly channel on Linux."),
     };
 
@@ -1439,7 +1472,7 @@ fn github_pr_api_response(pr_number: u64) -> Result<String> {
         .with_context(|| "Failed to read http response.")?
         .join()
         .with_context(|| "Failed to read http response.")?
-        .to_string();
+        .to_string_lossy();
 
     Ok(body)
 }
@@ -1931,8 +1964,9 @@ fn create_system_channel_symlink(
         print_juliaup_style(
             "Updating",
             &format!(
-                "symlink {} ( {} -> {} )",
+                "symlink {} at {} ( {} -> {} )",
                 symlink_name,
+                symlink_path.display(),
                 prev_target.to_string_lossy(),
                 version
             ),
@@ -1941,7 +1975,12 @@ fn create_system_channel_symlink(
     } else {
         print_juliaup_style(
             "Creating",
-            &format!("symlink {} for Julia {}", symlink_name, version),
+            &format!(
+                "symlink {} at {} for Julia {}",
+                symlink_name,
+                symlink_path.display(),
+                version
+            ),
             JuliaupMessageType::Progress,
         );
     }
@@ -1970,8 +2009,9 @@ fn create_direct_download_symlink(
         print_juliaup_style(
             "Updating",
             &format!(
-                "symlink {} ( {} -> {} )",
+                "symlink {} at {} ( {} -> {} )",
                 symlink_name,
+                symlink_path.display(),
                 prev_target.to_string_lossy(),
                 version
             ),
@@ -1980,7 +2020,12 @@ fn create_direct_download_symlink(
     } else {
         print_juliaup_style(
             "Creating",
-            &format!("symlink {} for Julia {}", symlink_name, version),
+            &format!(
+                "symlink {} at {} for Julia {}",
+                symlink_name,
+                symlink_path.display(),
+                version
+            ),
             JuliaupMessageType::Progress,
         );
     }
@@ -2011,8 +2056,9 @@ fn create_linked_channel_shim(
         print_juliaup_style(
             "Updating",
             &format!(
-                "shim {} ( {} -> {} )",
+                "shim {} at {} ( {} -> {} )",
                 symlink_name,
+                symlink_path.display(),
                 prev_target.to_string_lossy(),
                 formatted_command
             ),
@@ -2021,7 +2067,12 @@ fn create_linked_channel_shim(
     } else {
         print_juliaup_style(
             "Creating",
-            &format!("shim {} for {}", symlink_name, formatted_command),
+            &format!(
+                "shim {} at {} for {}",
+                symlink_name,
+                symlink_path.display(),
+                formatted_command
+            ),
             JuliaupMessageType::Progress,
         );
     }
@@ -2230,14 +2281,11 @@ fn get_shell_script_juliaup_content(
 ) -> Result<Vec<u8>> {
     let mut result: Vec<u8> = Vec::new();
 
-    let bin_path_str = match bin_path.to_str() {
+    let home = dirs::home_dir();
+
+    let bin_path_str = match shell_quoted_path(bin_path, home.as_deref()) {
         Some(s) => s,
         None =>  bail!("Could not create UTF-8 string from passed-in binary application path. Currently only valid UTF-8 paths are supported"),
-    };
-
-    let juliauphome_str = match juliauphome.to_str() {
-        Some(s) => s,
-        None => bail!("Could not create UTF-8 string from juliaup home path."),
     };
 
     result.extend_from_slice(S_MARKER);
@@ -2247,14 +2295,14 @@ fn get_shell_script_juliaup_content(
         .and_then(|n| n.to_str())
         .ok_or_else(|| anyhow!("Could not determine file name for path: {}", path.display()))?;
     if file_name == ".zshrc" {
-        append_zsh_content(&mut result, bin_path_str);
+        append_zsh_content(&mut result, &bin_path_str);
     } else if path.file_name().unwrap() == ".cshrc" || path.file_name().unwrap() == ".tcshrc" {
-        append_csh_content(&mut result, bin_path_str);
+        append_csh_content(&mut result, &bin_path_str);
     } else {
-        append_sh_content(&mut result, bin_path_str);
+        append_sh_content(&mut result, &bin_path_str);
     }
     if file_name == ".zshrc" || file_name.starts_with(".bash") {
-        append_completions_content(&mut result, file_name, juliauphome_str);
+        append_completions_content(&mut result, file_name, juliauphome, home.as_deref())?;
     }
     result.extend_from_slice(b"\n");
     result.extend_from_slice(E_MARKER);
@@ -2262,11 +2310,41 @@ fn get_shell_script_juliaup_content(
     Ok(result)
 }
 
+/// Quotes `path` for a shell script, writing a leading home directory as `${HOME}` so that
+/// rc files shared between machines still work.
+fn shell_quoted_path(path: &Path, home: Option<&Path>) -> Option<String> {
+    let path_str = path.to_str()?;
+    // The path of the running executable can have symlinks resolved, so also try the
+    // resolved home directory.
+    let rest = home
+        .into_iter()
+        .flat_map(|h| [Some(h.to_path_buf()), h.canonicalize().ok()])
+        .flatten()
+        .find_map(|h| path.strip_prefix(h).ok().map(|rest| rest.to_path_buf()));
+    let (prefix, rest) = match rest {
+        Some(rest) if rest.as_os_str().is_empty() => ("${HOME}", String::new()),
+        Some(rest) => ("${HOME}", format!("/{}", rest.to_str()?)),
+        None => ("", path_str.to_string()),
+    };
+    // `${HOME}` needs double quotes to expand. The rest goes in single quotes if double
+    // quotes would not keep it literal.
+    if rest.contains(['$', '`', '"', '\\', '\'']) {
+        let rest = rest.replace('\'', r"'\''");
+        if prefix.is_empty() {
+            Some(format!("'{rest}'"))
+        } else {
+            Some(format!("\"{prefix}\"'{rest}'"))
+        }
+    } else {
+        Some(format!("\"{prefix}{rest}\""))
+    }
+}
+
 fn append_zsh_content(buf: &mut Vec<u8>, path_str: &str) {
     // zsh specific syntax for path extension
     let content = formatdoc!(
         "
-            path=('{}' $path)
+            path=({} $path)
             export PATH
         ",
         path_str
@@ -2307,19 +2385,30 @@ fn append_sh_content(buf: &mut Vec<u8>, path_str: &str) {
     buf.extend_from_slice(content.as_bytes());
 }
 
-fn append_completions_content(buf: &mut Vec<u8>, file_name: &str, juliauphome: &str) {
-    let (shell, ext) = if file_name == ".zshrc" {
-        ("zsh", "zsh")
+fn append_completions_content(
+    buf: &mut Vec<u8>,
+    file_name: &str,
+    juliauphome: &Path,
+    home: Option<&Path>,
+) -> Result<()> {
+    let completions_file = if file_name == ".zshrc" {
+        "zsh.zsh"
     } else {
-        ("bash", "sh")
+        "bash.sh"
+    };
+    let completions_path = juliauphome.join("completions").join(completions_file);
+    let completions_str = match shell_quoted_path(&completions_path, home) {
+        Some(s) => s,
+        None => bail!("Could not create UTF-8 string from juliaup home path."),
     };
     let content = formatdoc!(
         r#"
             # Tab completion for juliaup and julia channel selection
-            [ -f "{juliauphome}/completions/{shell}.{ext}" ] && source "{juliauphome}/completions/{shell}.{ext}"
+            [ -f {completions_str} ] && source {completions_str}
         "#,
     );
     buf.extend_from_slice(content.as_bytes());
+    Ok(())
 }
 
 fn match_markers(buffer: &[u8]) -> Result<Option<(usize, usize)>> {
@@ -2498,6 +2587,31 @@ pub fn refresh_existing_shell_init_blocks(bin_path: &Path, juliauphome: &Path) -
         }
     }
     Ok(())
+}
+
+/// The channel a new installation starts with: `release`, or `nightly` on
+/// platforms that have no Julia release yet (riscv64 before 1.14).
+pub fn choose_default_channel(paths: &GlobalPaths) -> Result<&'static str> {
+    let mut version_db = load_versions_db(paths).with_context(|| "Failed to load versions db.")?;
+    // The bundled db only changes with a juliaup release, so look online
+    // before settling for `nightly`. That does not need the db, so a failed
+    // update (offline, or a platform whose db is not published yet) is fine.
+    if version_db.default_channel() != "release" {
+        if let Err(e) = update_version_db(&None, false, paths) {
+            log::debug!("Failed to update the versions db: {:?}", e);
+        }
+        version_db = load_versions_db(paths).with_context(|| "Failed to load versions db.")?;
+    }
+
+    let channel = version_db.default_channel();
+    if channel != "release" {
+        print_juliaup_style(
+            "Defaulting",
+            &format!("to '{channel}', as no Julia release is available for this platform yet"),
+            JuliaupMessageType::Warning,
+        );
+    }
+    Ok(channel)
 }
 
 pub fn update_version_db(
@@ -2900,7 +3014,7 @@ fn download_direct_download_etags(
                             .Headers()
                             .ok()
                             .and_then(|headers| headers.Lookup(&HSTRING::from("ETag")).ok())
-                            .map(|s| s.to_string());
+                            .map(|s| s.to_string_lossy());
 
                         Ok::<Option<(String, String)>, anyhow::Error>(etag.map(|etag| (url, etag)))
                     } else {
@@ -3164,6 +3278,31 @@ mod tests {
                 std::env::remove_var(self.key);
             }
         }
+    }
+
+    #[test]
+    fn shell_quoted_path_uses_home_variable() {
+        let home = Path::new("/nonexistent-juliaup-test/u");
+        let quote = |p: &str, home| shell_quoted_path(Path::new(p), home).unwrap();
+        assert_eq!(
+            quote("/nonexistent-juliaup-test/u", Some(home)),
+            r#""${HOME}""#
+        );
+        assert_eq!(
+            quote("/nonexistent-juliaup-test/u/.juliaup/bin", Some(home)),
+            r#""${HOME}/.juliaup/bin""#
+        );
+        assert_eq!(
+            quote("/nonexistent-juliaup-test/u2/bin", Some(home)),
+            r#""/nonexistent-juliaup-test/u2/bin""#
+        );
+        assert_eq!(quote("/opt/a b/bin", Some(home)), r#""/opt/a b/bin""#);
+        assert_eq!(quote("/opt/bin", None), r#""/opt/bin""#);
+        assert_eq!(
+            quote("/nonexistent-juliaup-test/u/a$b/it's", Some(home)),
+            r#""${HOME}"'/a$b/it'\''s'"#
+        );
+        assert_eq!(quote("/opt/a\"b", None), r#"'/opt/a"b'"#);
     }
 
     #[test]
@@ -3553,6 +3692,32 @@ mod tests {
         assert!(err.to_string().contains("late download failure"));
         assert!(dst.path().join("keep").exists());
         assert!(!dst.path().join("file").exists());
+        Ok(())
+    }
+
+    // A missing source makes the final rename fail, which exposes whether
+    // `move_into_place` took a backup of `dst`.
+    #[cfg(not(target_os = "freebsd"))]
+    #[test]
+    fn move_into_place_takes_no_backup_of_empty_dst() -> Result<()> {
+        let parent = tempfile::TempDir::new()?;
+        let dst = parent.path().join("dst");
+        std::fs::create_dir(&dst)?;
+        let err = move_into_place(&parent.path().join("missing"), &dst).unwrap_err();
+        assert!(!format!("{err:#}").contains("restored"), "{err:#}");
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "freebsd"))]
+    #[test]
+    fn move_into_place_restores_non_empty_dst_on_failure() -> Result<()> {
+        let parent = tempfile::TempDir::new()?;
+        let dst = parent.path().join("dst");
+        std::fs::create_dir(&dst)?;
+        std::fs::write(dst.join("keep"), "old installation")?;
+        let err = move_into_place(&parent.path().join("missing"), &dst).unwrap_err();
+        assert!(format!("{err:#}").contains("restored"), "{err:#}");
+        assert_eq!(std::fs::read(dst.join("keep"))?, b"old installation");
         Ok(())
     }
 

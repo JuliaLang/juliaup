@@ -306,6 +306,12 @@
         "1.10.12+0.aarch64.linux.gnu": {
             "UrlPath": "bin/linux/aarch64/1.10/julia-1.10.12-linux-aarch64.tar.gz"
         },
+        "1.10.13+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.10/julia-1.10.13-linux-aarch64.tar.gz"
+        },
+        "1.10.14+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.10/julia-1.10.14-linux-aarch64.tar.gz"
+        },
         "1.11.0-alpha1+0.aarch64.linux.gnu": {
             "UrlPath": "bin/linux/aarch64/1.11/julia-1.11.0-alpha1-linux-aarch64.tar.gz"
         },
@@ -434,6 +440,48 @@
         },
         "1.13.1+0.aarch64.linux.gnu": {
             "UrlPath": "bin/linux/aarch64/1.13/julia-1.13.1-linux-aarch64.tar.gz"
+        },
+        "1.13.2+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.13/julia-1.13.2-linux-aarch64.tar.gz"
+        },
+        "1.13.3+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.13/julia-1.13.3-linux-aarch64.tar.gz"
+        },
+        "1.13.4+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.13/julia-1.13.4-linux-aarch64.tar.gz"
+        },
+        "1.13.5+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.13/julia-1.13.5-linux-aarch64.tar.gz"
+        },
+        "1.14.0-alpha1+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.14/julia-1.14.0-alpha1-linux-aarch64.tar.gz"
+        },
+        "1.14.0-alpha2+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.14/julia-1.14.0-alpha2-linux-aarch64.tar.gz"
+        },
+        "1.14.0-beta1+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.14/julia-1.14.0-beta1-linux-aarch64.tar.gz"
+        },
+        "1.14.0-beta2+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.14/julia-1.14.0-beta2-linux-aarch64.tar.gz"
+        },
+        "1.14.0-rc1+0.aarch64.linux.gnu": {
+            "UrlPath": "bin/linux/aarch64/1.14/julia-1.14.0-rc1-linux-aarch64.tar.gz"
+        },
+        "1.14.0-alpha1+0.aarch64.linux.gnu.opt": {
+            "UrlPath": "bin/linuxopt/aarch64/1.14/julia-1.14.0-alpha1-linuxopt-aarch64.tar.gz"
+        },
+        "1.14.0-alpha2+0.aarch64.linux.gnu.opt": {
+            "UrlPath": "bin/linuxopt/aarch64/1.14/julia-1.14.0-alpha2-linuxopt-aarch64.tar.gz"
+        },
+        "1.14.0-beta1+0.aarch64.linux.gnu.opt": {
+            "UrlPath": "bin/linuxopt/aarch64/1.14/julia-1.14.0-beta1-linuxopt-aarch64.tar.gz"
+        },
+        "1.14.0-beta2+0.aarch64.linux.gnu.opt": {
+            "UrlPath": "bin/linuxopt/aarch64/1.14/julia-1.14.0-beta2-linuxopt-aarch64.tar.gz"
+        },
+        "1.14.0-rc1+0.aarch64.linux.gnu.opt": {
+            "UrlPath": "bin/linuxopt/aarch64/1.14/julia-1.14.0-rc1-linuxopt-aarch64.tar.gz"
         }
     },
     "AvailableChannels": {
@@ -456,7 +504,7 @@
             "Version": "0.6.3+0.aarch64.linux.gnu"
         },
         "1": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.13.5+0.aarch64.linux.gnu"
         },
         "1.0": {
             "Version": "1.0.5+0.aarch64.linux.gnu"
@@ -498,7 +546,7 @@
             "Version": "1.1.1+0.aarch64.linux.gnu"
         },
         "1.10": {
-            "Version": "1.10.12+0.aarch64.linux.gnu"
+            "Version": "1.10.14+0.aarch64.linux.gnu"
         },
         "1.10.0": {
             "Version": "1.10.0+0.aarch64.linux.gnu"
@@ -569,6 +617,18 @@
         "1.10.12~aarch64": {
             "Version": "1.10.12+0.aarch64.linux.gnu"
         },
+        "1.10.13": {
+            "Version": "1.10.13+0.aarch64.linux.gnu"
+        },
+        "1.10.13~aarch64": {
+            "Version": "1.10.13+0.aarch64.linux.gnu"
+        },
+        "1.10.14": {
+            "Version": "1.10.14+0.aarch64.linux.gnu"
+        },
+        "1.10.14~aarch64": {
+            "Version": "1.10.14+0.aarch64.linux.gnu"
+        },
         "1.10.1~aarch64": {
             "Version": "1.10.1+0.aarch64.linux.gnu"
         },
@@ -621,7 +681,7 @@
             "Version": "1.10.9+0.aarch64.linux.gnu"
         },
         "1.10~aarch64": {
-            "Version": "1.10.12+0.aarch64.linux.gnu"
+            "Version": "1.10.14+0.aarch64.linux.gnu"
         },
         "1.11": {
             "Version": "1.11.9+0.aarch64.linux.gnu"
@@ -834,7 +894,7 @@
             "Version": "1.12.7+0.aarch64.linux.gnu"
         },
         "1.13": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.13.5+0.aarch64.linux.gnu"
         },
         "1.13.0": {
             "Version": "1.13.0+0.aarch64.linux.gnu"
@@ -896,8 +956,104 @@
         "1.13.1~aarch64": {
             "Version": "1.13.1+0.aarch64.linux.gnu"
         },
+        "1.13.2": {
+            "Version": "1.13.2+0.aarch64.linux.gnu"
+        },
+        "1.13.2~aarch64": {
+            "Version": "1.13.2+0.aarch64.linux.gnu"
+        },
+        "1.13.3": {
+            "Version": "1.13.3+0.aarch64.linux.gnu"
+        },
+        "1.13.3~aarch64": {
+            "Version": "1.13.3+0.aarch64.linux.gnu"
+        },
+        "1.13.4": {
+            "Version": "1.13.4+0.aarch64.linux.gnu"
+        },
+        "1.13.4~aarch64": {
+            "Version": "1.13.4+0.aarch64.linux.gnu"
+        },
+        "1.13.5": {
+            "Version": "1.13.5+0.aarch64.linux.gnu"
+        },
+        "1.13.5~aarch64": {
+            "Version": "1.13.5+0.aarch64.linux.gnu"
+        },
         "1.13~aarch64": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.13.5+0.aarch64.linux.gnu"
+        },
+        "1.14": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
+        },
+        "1.14+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
+        },
+        "1.14+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-alpha1": {
+            "Version": "1.14.0-alpha1+0.aarch64.linux.gnu"
+        },
+        "1.14.0-alpha1+opt": {
+            "Version": "1.14.0-alpha1+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-alpha1+opt~aarch64": {
+            "Version": "1.14.0-alpha1+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-alpha1~aarch64": {
+            "Version": "1.14.0-alpha1+0.aarch64.linux.gnu"
+        },
+        "1.14.0-alpha2": {
+            "Version": "1.14.0-alpha2+0.aarch64.linux.gnu"
+        },
+        "1.14.0-alpha2+opt": {
+            "Version": "1.14.0-alpha2+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-alpha2+opt~aarch64": {
+            "Version": "1.14.0-alpha2+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-alpha2~aarch64": {
+            "Version": "1.14.0-alpha2+0.aarch64.linux.gnu"
+        },
+        "1.14.0-beta1": {
+            "Version": "1.14.0-beta1+0.aarch64.linux.gnu"
+        },
+        "1.14.0-beta1+opt": {
+            "Version": "1.14.0-beta1+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-beta1+opt~aarch64": {
+            "Version": "1.14.0-beta1+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-beta1~aarch64": {
+            "Version": "1.14.0-beta1+0.aarch64.linux.gnu"
+        },
+        "1.14.0-beta2": {
+            "Version": "1.14.0-beta2+0.aarch64.linux.gnu"
+        },
+        "1.14.0-beta2+opt": {
+            "Version": "1.14.0-beta2+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-beta2+opt~aarch64": {
+            "Version": "1.14.0-beta2+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-beta2~aarch64": {
+            "Version": "1.14.0-beta2+0.aarch64.linux.gnu"
+        },
+        "1.14.0-rc1": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
+        },
+        "1.14.0-rc1+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-rc1+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
+        },
+        "1.14.0-rc1~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
+        },
+        "1.14~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
         },
         "1.1~aarch64": {
             "Version": "1.1.1+0.aarch64.linux.gnu"
@@ -1395,38 +1551,56 @@
             "Version": "1.9.4+0.aarch64.linux.gnu"
         },
         "1~aarch64": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.13.5+0.aarch64.linux.gnu"
         },
         "alpha": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
+        },
+        "alpha+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
+        },
+        "alpha+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
         },
         "alpha~aarch64": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
         },
         "beta": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
+        },
+        "beta+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
+        },
+        "beta+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
         },
         "beta~aarch64": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
         },
         "lts": {
-            "Version": "1.10.12+0.aarch64.linux.gnu"
+            "Version": "1.10.14+0.aarch64.linux.gnu"
         },
         "lts~aarch64": {
-            "Version": "1.10.12+0.aarch64.linux.gnu"
+            "Version": "1.10.14+0.aarch64.linux.gnu"
         },
         "rc": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
+        },
+        "rc+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
+        },
+        "rc+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu.opt"
         },
         "rc~aarch64": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.14.0-rc1+0.aarch64.linux.gnu"
         },
         "release": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.13.5+0.aarch64.linux.gnu"
         },
         "release~aarch64": {
-            "Version": "1.13.1+0.aarch64.linux.gnu"
+            "Version": "1.13.5+0.aarch64.linux.gnu"
         }
     },
-    "Version": "1.0.94"
+    "Version": "1.0.107"
 }

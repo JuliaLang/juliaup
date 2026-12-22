@@ -17,10 +17,12 @@ use juliaup::version_selection::get_auto_channel;
 use juliaup::versions_file::load_versions_db;
 #[cfg(not(windows))]
 use nix::{
+    errno::Errno,
     sys::wait::{waitpid, WaitStatus},
-    unistd::{fork, ForkResult},
+    unistd::{fork, ForkResult, Pid},
 };
 use normpath::PathExt;
+use std::ffi::OsString;
 #[cfg(not(windows))]
 use std::os::unix::process::CommandExt;
 #[cfg(windows)]
@@ -143,21 +145,21 @@ fn is_interactive() -> bool {
     }
 
     // Even with TTY available, check if Julia is being invoked in a non-interactive way
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<OsString> = std::env::args_os().collect();
 
     // Skip the first argument (program name) and any channel specification (+channel)
     let mut julia_args = args.iter().skip(1);
 
     // Skip channel specification if present
     if let Some(first_arg) = julia_args.clone().next() {
-        if first_arg.starts_with('+') {
+        if first_arg.to_string_lossy().starts_with('+') {
             julia_args.next(); // consume the +channel argument
         }
     }
 
     // Check for non-interactive usage patterns
     for arg in julia_args {
-        match arg.as_str() {
+        match arg.to_string_lossy().as_ref() {
             // Expression evaluation is non-interactive
             "-e" | "--eval" | "-E" | "--print" => return false,
             // Reading from stdin pipe is non-interactive
@@ -175,7 +177,7 @@ fn is_interactive() -> bool {
             filename
                 if !filename.starts_with('-')
                     && !filename.is_empty()
-                    && std::path::Path::new(filename).exists() =>
+                    && std::path::Path::new(arg).exists() =>
             {
                 return false;
             }
@@ -605,6 +607,14 @@ fn get_override_channel(
     }
 }
 
+fn launch_failure_message(julia_path: &Path, channel: &str) -> String {
+    format!(
+        "The Julia launcher could not start `{}` for the `{channel}` channel. \
+         The Julia binary at that path is missing or cannot be run.",
+        julia_path.display()
+    )
+}
+
 fn run_app() -> Result<i32> {
     if std::io::stdout().is_terminal() {
         // Set console title
@@ -628,14 +638,21 @@ fn run_app() -> Result<i32> {
 
     // Parse command line
     let mut channel_from_cmd_line: Option<String> = None;
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<OsString> = std::env::args_os().collect();
     if args.len() > 1 {
-        let first_arg = &args[1];
+        // A non-UTF-8 channel name becomes U+FFFD here and fails the channel lookup
+        let first_arg = args[1].to_string_lossy();
 
         if let Some(stripped) = first_arg.strip_prefix('+') {
             channel_from_cmd_line = Some(stripped.to_string());
         }
     }
+
+    // Manifest detection parses UTF-8; it does not find a non-UTF-8 project path
+    let utf8_args: Vec<String> = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
 
     let (julia_channel_to_use, juliaup_channel_source) =
         if let Some(channel) = channel_from_cmd_line {
@@ -645,7 +662,7 @@ fn run_app() -> Result<i32> {
         } else if let Ok(Some(channel)) = get_override_channel(&config_file) {
             (channel, JuliaupChannelSource::Override)
         } else if let Ok(Some(channel)) = get_auto_channel(
-            &args,
+            &utf8_args,
             &versiondb_data,
             || load_nightlies_db(&paths),
             config_file.data.settings.manifest_version_detect,
@@ -674,14 +691,14 @@ fn run_app() -> Result<i32> {
         )
     })?;
 
-    let mut new_args: Vec<String> = Vec::new();
+    let mut new_args: Vec<OsString> = Vec::new();
 
     for i in julia_args {
-        new_args.push(i);
+        new_args.push(i.into());
     }
 
     for (i, v) in args.iter().skip(1).enumerate() {
-        if i > 0 || !v.starts_with('+') {
+        if i > 0 || !v.to_string_lossy().starts_with('+') {
             new_args.push(v.clone());
         }
     }
@@ -696,31 +713,15 @@ fn run_app() -> Result<i32> {
         // selfupdate to work julialauncher needs to remain single-threaded.
         // Ref: https://docs.rs/nix/latest/nix/unistd/fn.fork.html#safety
         Ok(ForkResult::Parent { child, .. }) => {
-            // wait for the daemon-spawning child to finish
-            match waitpid(child, None) {
-                Ok(WaitStatus::Exited(_, code)) => {
-                    if code != 0 {
-                        panic!("Could not fork (child process exited with code: {})", code)
-                    }
-                }
-                Ok(_) => {
-                    panic!("Could not fork (child process did not exit normally)");
-                }
-                Err(e) => {
-                    panic!("Could not fork (error waiting for child process, {})", e);
-                }
-            }
+            wait_for_child(child)?;
 
-            // replace the current process
-            let _ = std::process::Command::new(&julia_path)
+            // replace the current process; `exec` returns only on failure
+            let exec_error = std::process::Command::new(&julia_path)
                 .args(&new_args)
                 .exec();
 
-            // this is only ever reached if launching Julia fails
-            panic!(
-                "Could not launch Julia. Verify that there is a valid Julia binary at \"{}\".",
-                julia_path.to_string_lossy()
-            )
+            Err(exec_error)
+                .with_context(|| launch_failure_message(&julia_path, &julia_channel_to_use))
         }
         Ok(ForkResult::Child) => {
             // double-fork to prevent zombies
@@ -787,10 +788,10 @@ fn run_app() -> Result<i32> {
 
         unsafe { AssignProcessToJobObject(job_handle, GetCurrentProcess()) }?;
 
-        let mut child_process = std::process::Command::new(julia_path)
+        let mut child_process = std::process::Command::new(&julia_path)
             .args(&new_args)
             .spawn()
-            .with_context(|| "The Julia launcher failed to start Julia.")?; // TODO Maybe include the command we actually tried to start?
+            .with_context(|| launch_failure_message(&julia_path, &julia_channel_to_use))?;
 
         // We ignore any error here, as that is what libuv also does, see the documentation
         // at https://github.com/libuv/libuv/blob/5ff1fc724f7f53d921599dbe18e6f96b298233f1/src/win/process.c#L1077
@@ -819,6 +820,27 @@ fn run_app() -> Result<i32> {
         };
 
         Ok(code)
+    }
+}
+
+/// Waits for the daemon-spawning child to finish.
+#[cfg(not(windows))]
+fn wait_for_child(child: Pid) -> Result<()> {
+    loop {
+        match waitpid(child, None) {
+            Ok(WaitStatus::Exited(_, 0)) => return Ok(()),
+            Ok(WaitStatus::Exited(_, code)) => {
+                bail!("Could not fork (child process exited with code: {code})")
+            }
+            Ok(status) => {
+                bail!("Could not fork (child process did not exit normally: {status:?})")
+            }
+            // A signal, e.g. from a debugger, interrupted the wait
+            Err(Errno::EINTR) => continue,
+            Err(e) => {
+                return Err(e).with_context(|| "Could not fork (error waiting for child process)")
+            }
+        }
     }
 }
 
@@ -852,4 +874,54 @@ fn main() -> Result<std::process::ExitCode> {
 
     // TODO https://github.com/rust-lang/rust/issues/111688 is finalized, we should use that instead of calling exit
     std::process::exit(client_status?);
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::wait_for_child;
+    use nix::sys::pthread::{pthread_kill, pthread_self, Pthread};
+    use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
+    use nix::unistd::Pid;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    extern "C" fn ignore_signal(_: nix::libc::c_int) {}
+
+    #[test]
+    fn wait_for_child_retries_on_eintr() {
+        // Without SA_RESTART, a handled signal makes a blocked waitpid fail with EINTR
+        let action = SigAction::new(
+            SigHandler::Handler(ignore_signal),
+            SaFlags::empty(),
+            SigSet::empty(),
+        );
+        unsafe { sigaction(Signal::SIGUSR1, &action) }.unwrap();
+
+        #[allow(clippy::zombie_processes)] // reaped by wait_for_child
+        let child = std::process::Command::new("sleep")
+            .arg("1")
+            .spawn()
+            .unwrap();
+
+        // Signal the waiting thread until the wait returns. The thread id
+        // crosses threads as usize: on musl, pthread_t is a pointer, not Send.
+        let waiter = pthread_self() as usize;
+        let done = Arc::new(AtomicBool::new(false));
+        let interrupter = {
+            let done = done.clone();
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(50));
+                    pthread_kill(waiter as Pthread, Signal::SIGUSR1).unwrap();
+                }
+            })
+        };
+
+        let result = wait_for_child(Pid::from_raw(child.id() as i32));
+        done.store(true, Ordering::SeqCst);
+        interrupter.join().unwrap();
+
+        result.unwrap();
+    }
 }

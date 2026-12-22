@@ -23,8 +23,11 @@ Entering just `julia` uses the default channel set via `juliaup default`."
 pub enum Juliaup {
     /// Set the default Julia version
     Default { channel: String },
-    /// Add a specific Julia version or channel to your system. Access via `julia +{channel}` e.g. `julia +1.6`
-    Add { channel: String },
+    /// Add one or more Julia versions or channels to your system. Access via `julia +{channel}` e.g. `julia +1.6`
+    Add {
+        #[clap(required = true)]
+        channels: Vec<String>,
+    },
     /// Link an existing Julia binary or channel to a custom channel name
     Link {
         /// Replace the channel if it already exists as a linked channel or alias,
@@ -47,8 +50,12 @@ pub enum Juliaup {
     /// Update all or a specific channel to the latest Julia version
     Update { channel: Option<String> },
     #[clap(alias = "rm")]
-    /// Remove a Julia version from your system
-    Remove { channel: String },
+    /// Remove one or more Julia versions from your system
+    Remove {
+        /// Channels to remove. `*` and `?` match any installed channels (quote them in the shell)
+        #[clap(required = true)]
+        channels: Vec<String>,
+    },
     #[clap(alias = "st")]
     /// Show all installed Julia versions
     Status {},

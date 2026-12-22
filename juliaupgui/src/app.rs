@@ -1,6 +1,7 @@
 use egui::{Color32, RichText};
 use egui_extras::{Column, TableBuilder};
 use itertools::Itertools;
+use juliaup::channel_name::cmp_channel_names;
 use juliaup::command_config_autoinstall::run_command_config_autoinstall;
 use juliaup::command_config_manifestversiondetect::run_command_config_manifestversiondetect;
 use juliaup::command_config_versionsdbupdate::run_command_config_versionsdbupdate;
@@ -13,7 +14,6 @@ use juliaup::jsonstructs_versionsdb::JuliaupVersionDB;
 use juliaup::nightlies_db::NightliesDb;
 use juliaup::operations::{available_nightly_channels, get_julia_pr_title};
 use juliaup::versions_file::load_versions_db;
-use numeric_sort::cmp;
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc};
 use std::thread;
@@ -804,9 +804,7 @@ impl eframe::App for App {
 fn accessible_button_name(response: egui::Response, label: impl Into<String>) -> egui::Response {
     let enabled = response.enabled();
     let label = label.into();
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label.clone())
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.clone()));
     response
 }
 
@@ -852,7 +850,7 @@ fn tab_installed(app: &mut App, ui: &mut egui::Ui) {
                 && app.state.as_ref().is_some_and(|s| s.installed.len() > 5)
             {
                 let anchor = tiles_resp.rect.left_center() - egui::Vec2::new(6.0, 0.0);
-                egui::Area::new(egui::Id::new("list_tip_bubble"))
+                egui::Area::new(egui::Id::unique("list_tip_bubble"))
                     .fixed_pos(anchor)
                     .constrain(true)
                     .pivot(egui::Align2::RIGHT_CENTER)
@@ -942,7 +940,7 @@ fn tab_installed_tiles(app: &mut App, ui: &mut egui::Ui, state: &AppState) {
 
                         // Allocate a fixed rect for hit-testing the whole tile
                         let tile_outer = egui::vec2(TILE_W + MARGIN * 2.0, TILE_H + MARGIN * 2.0);
-                        let tile_id = ui.id().with(("tile", i));
+                        let tile_id = ui.scope_id().with(("tile", i));
                         let tile_rect = ui.allocate_space(tile_outer).1;
                         let tile_resp = ui.interact(tile_rect, tile_id, egui::Sense::hover());
                         let hovered = tile_resp.hovered();
@@ -1139,15 +1137,11 @@ fn tab_installed_tiles(app: &mut App, ui: &mut egui::Ui, state: &AppState) {
                     } else {
                         // "Add another channel" tile
                         let add_outer = egui::vec2(TILE_W + MARGIN * 2.0, TILE_H + MARGIN * 2.0);
-                        let add_id = ui.id().with("add_tile");
+                        let add_id = ui.scope_id().with("add_tile");
                         let add_rect = ui.allocate_space(add_outer).1;
                         let add_resp = ui.interact(add_rect, add_id, egui::Sense::click());
                         add_resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
-                                true,
-                                "Add Julia channel",
-                            )
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, "Add Julia channel")
                         });
                         let add_hov = add_resp.hovered();
                         let add_focused = add_resp.has_focus();
@@ -1424,13 +1418,12 @@ fn tab_available(app: &mut App, ui: &mut egui::Ui) {
 
     let filter = app.filter.to_lowercase();
 
-    let mut rows: Vec<AvailableRow> = state
+    let rows: Vec<AvailableRow> = state
         .available
         .iter()
         .filter(|r| filter.is_empty() || r.channel.to_lowercase().contains(&filter))
         .cloned()
         .collect();
-    rows.sort_by(|a, b| cmp(&a.channel, &b.channel));
 
     let mut to_install: Option<String> = None;
 
@@ -1625,7 +1618,7 @@ fn tab_available(app: &mut App, ui: &mut egui::Ui) {
                                 );
                                 response.widget_info(|| {
                                     egui::WidgetInfo::labeled(
-                                        egui::WidgetType::Button,
+                                        egui::Role::Button,
                                         true,
                                         format!("{action} versions for {}", row.channel),
                                     )
@@ -3050,7 +3043,7 @@ fn build_installed(
         .data
         .installed_channels
         .iter()
-        .sorted_by(|(a, _), (b, _)| cmp(a, b))
+        .sorted_by(|(a, _), (b, _)| cmp_channel_names(a, b))
         .map(|(name, ch)| InstalledRow {
             version: fmt_version(ch),
             is_default: config.data.default.as_deref() == Some(name.as_str()),
@@ -3113,7 +3106,7 @@ fn build_available(
     let rows: Vec<AvailableRow> = versiondb
         .available_channels
         .iter()
-        .sorted_by(|(a, _), (b, _)| cmp(a, b))
+        .sorted_by(|(a, _), (b, _)| cmp_channel_names(a, b))
         .map(|(ch, info)| AvailableRow {
             channel: ch.clone(),
             version: info.version.clone(),
@@ -3210,7 +3203,7 @@ fn paint_splash(ctx: &egui::Context, t: f32, _logo_rect: Option<egui::Rect>) {
     let screen = ctx.viewport_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("splash"),
+        egui::Id::unique("splash"),
     ));
 
     let hold_dur = 0.3;
@@ -3433,6 +3426,36 @@ pub fn run(paths: GlobalPaths) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── channel order ─────────────────────────────────────────────────────
+
+    #[test]
+    fn available_channels_sort_by_version() {
+        let channels = ["release", "1.5.0", "1~x64", "1.5.0-rc1", "1.5", "1"];
+        let versiondb = JuliaupVersionDB {
+            available_versions: HashMap::new(),
+            available_channels: channels
+                .iter()
+                .map(|name| {
+                    let channel = juliaup::jsonstructs_versionsdb::JuliaupVersionDBChannel {
+                        version: "1.5.0".to_string(),
+                    };
+                    (name.to_string(), channel)
+                })
+                .collect(),
+            version: "1.0.0".to_string(),
+        };
+
+        let rows = build_available(&versiondb, None, &Default::default()).unwrap();
+        let listed: Vec<&str> = rows[..channels.len()]
+            .iter()
+            .map(|row| row.channel.as_str())
+            .collect();
+        assert_eq!(
+            listed,
+            ["1", "1~x64", "1.5", "1.5.0-rc1", "1.5.0", "release"]
+        );
+    }
 
     // ── update badge text ─────────────────────────────────────────────────
 

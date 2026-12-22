@@ -417,6 +417,18 @@
         "1.10.12+0.x64.apple.darwin14": {
             "UrlPath": "bin/mac/x64/1.10/julia-1.10.12-mac64.tar.gz"
         },
+        "1.10.13+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.10/julia-1.10.13-macaarch64.tar.gz"
+        },
+        "1.10.13+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.10/julia-1.10.13-mac64.tar.gz"
+        },
+        "1.10.14+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.10/julia-1.10.14-macaarch64.tar.gz"
+        },
+        "1.10.14+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.10/julia-1.10.14-mac64.tar.gz"
+        },
         "1.11.0-alpha1+0.aarch64.apple.darwin14": {
             "UrlPath": "bin/mac/aarch64/1.11/julia-1.11.0-alpha1-macaarch64.tar.gz"
         },
@@ -674,6 +686,90 @@
         },
         "1.13.1+0.x64.apple.darwin14": {
             "UrlPath": "bin/mac/x64/1.13/julia-1.13.1-mac64.tar.gz"
+        },
+        "1.13.2+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.13/julia-1.13.2-macaarch64.tar.gz"
+        },
+        "1.13.2+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.13/julia-1.13.2-mac64.tar.gz"
+        },
+        "1.13.3+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.13/julia-1.13.3-macaarch64.tar.gz"
+        },
+        "1.13.3+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.13/julia-1.13.3-mac64.tar.gz"
+        },
+        "1.13.4+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.13/julia-1.13.4-macaarch64.tar.gz"
+        },
+        "1.13.4+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.13/julia-1.13.4-mac64.tar.gz"
+        },
+        "1.13.5+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.13/julia-1.13.5-macaarch64.tar.gz"
+        },
+        "1.13.5+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.13/julia-1.13.5-mac64.tar.gz"
+        },
+        "1.14.0-alpha1+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.14/julia-1.14.0-alpha1-macaarch64.tar.gz"
+        },
+        "1.14.0-alpha1+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.14/julia-1.14.0-alpha1-mac64.tar.gz"
+        },
+        "1.14.0-alpha2+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.14/julia-1.14.0-alpha2-macaarch64.tar.gz"
+        },
+        "1.14.0-alpha2+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.14/julia-1.14.0-alpha2-mac64.tar.gz"
+        },
+        "1.14.0-beta1+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.14/julia-1.14.0-beta1-macaarch64.tar.gz"
+        },
+        "1.14.0-beta1+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.14/julia-1.14.0-beta1-mac64.tar.gz"
+        },
+        "1.14.0-beta2+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.14/julia-1.14.0-beta2-macaarch64.tar.gz"
+        },
+        "1.14.0-beta2+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.14/julia-1.14.0-beta2-mac64.tar.gz"
+        },
+        "1.14.0-rc1+0.aarch64.apple.darwin14": {
+            "UrlPath": "bin/mac/aarch64/1.14/julia-1.14.0-rc1-macaarch64.tar.gz"
+        },
+        "1.14.0-rc1+0.x64.apple.darwin14": {
+            "UrlPath": "bin/mac/x64/1.14/julia-1.14.0-rc1-mac64.tar.gz"
+        },
+        "1.14.0-alpha1+0.aarch64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/aarch64/1.14/julia-1.14.0-alpha1-macosopt-aarch64.tar.gz"
+        },
+        "1.14.0-alpha1+0.x64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/x86_64/1.14/julia-1.14.0-alpha1-macosopt-x86_64.tar.gz"
+        },
+        "1.14.0-alpha2+0.aarch64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/aarch64/1.14/julia-1.14.0-alpha2-macosopt-aarch64.tar.gz"
+        },
+        "1.14.0-alpha2+0.x64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/x86_64/1.14/julia-1.14.0-alpha2-macosopt-x86_64.tar.gz"
+        },
+        "1.14.0-beta1+0.aarch64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/aarch64/1.14/julia-1.14.0-beta1-macosopt-aarch64.tar.gz"
+        },
+        "1.14.0-beta1+0.x64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/x86_64/1.14/julia-1.14.0-beta1-macosopt-x86_64.tar.gz"
+        },
+        "1.14.0-beta2+0.aarch64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/aarch64/1.14/julia-1.14.0-beta2-macosopt-aarch64.tar.gz"
+        },
+        "1.14.0-beta2+0.x64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/x86_64/1.14/julia-1.14.0-beta2-macosopt-x86_64.tar.gz"
+        },
+        "1.14.0-rc1+0.aarch64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/aarch64/1.14/julia-1.14.0-rc1-macosopt-aarch64.tar.gz"
+        },
+        "1.14.0-rc1+0.x64.apple.darwin14.opt": {
+            "UrlPath": "bin/macosopt/x86_64/1.14/julia-1.14.0-rc1-macosopt-x86_64.tar.gz"
         }
     },
     "AvailableChannels": {
@@ -696,7 +792,7 @@
             "Version": "0.7.0+0.x64.apple.darwin14"
         },
         "1": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.13.5+0.aarch64.apple.darwin14"
         },
         "1.0": {
             "Version": "1.0.5+0.x64.apple.darwin14"
@@ -756,7 +852,7 @@
             "Version": "1.1.1+0.x64.apple.darwin14"
         },
         "1.10": {
-            "Version": "1.10.12+0.aarch64.apple.darwin14"
+            "Version": "1.10.14+0.aarch64.apple.darwin14"
         },
         "1.10.0": {
             "Version": "1.10.0+0.aarch64.apple.darwin14"
@@ -860,6 +956,24 @@
         "1.10.12~x64": {
             "Version": "1.10.12+0.x64.apple.darwin14"
         },
+        "1.10.13": {
+            "Version": "1.10.13+0.aarch64.apple.darwin14"
+        },
+        "1.10.13~aarch64": {
+            "Version": "1.10.13+0.aarch64.apple.darwin14"
+        },
+        "1.10.13~x64": {
+            "Version": "1.10.13+0.x64.apple.darwin14"
+        },
+        "1.10.14": {
+            "Version": "1.10.14+0.aarch64.apple.darwin14"
+        },
+        "1.10.14~aarch64": {
+            "Version": "1.10.14+0.aarch64.apple.darwin14"
+        },
+        "1.10.14~x64": {
+            "Version": "1.10.14+0.x64.apple.darwin14"
+        },
         "1.10.1~aarch64": {
             "Version": "1.10.1+0.aarch64.apple.darwin14"
         },
@@ -939,10 +1053,10 @@
             "Version": "1.10.9+0.x64.apple.darwin14"
         },
         "1.10~aarch64": {
-            "Version": "1.10.12+0.aarch64.apple.darwin14"
+            "Version": "1.10.14+0.aarch64.apple.darwin14"
         },
         "1.10~x64": {
-            "Version": "1.10.12+0.x64.apple.darwin14"
+            "Version": "1.10.14+0.x64.apple.darwin14"
         },
         "1.11": {
             "Version": "1.11.9+0.aarch64.apple.darwin14"
@@ -1260,7 +1374,7 @@
             "Version": "1.12.7+0.x64.apple.darwin14"
         },
         "1.13": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.13.5+0.aarch64.apple.darwin14"
         },
         "1.13.0": {
             "Version": "1.13.0+0.aarch64.apple.darwin14"
@@ -1352,11 +1466,155 @@
         "1.13.1~x64": {
             "Version": "1.13.1+0.x64.apple.darwin14"
         },
+        "1.13.2": {
+            "Version": "1.13.2+0.aarch64.apple.darwin14"
+        },
+        "1.13.2~aarch64": {
+            "Version": "1.13.2+0.aarch64.apple.darwin14"
+        },
+        "1.13.2~x64": {
+            "Version": "1.13.2+0.x64.apple.darwin14"
+        },
+        "1.13.3": {
+            "Version": "1.13.3+0.aarch64.apple.darwin14"
+        },
+        "1.13.3~aarch64": {
+            "Version": "1.13.3+0.aarch64.apple.darwin14"
+        },
+        "1.13.3~x64": {
+            "Version": "1.13.3+0.x64.apple.darwin14"
+        },
+        "1.13.4": {
+            "Version": "1.13.4+0.aarch64.apple.darwin14"
+        },
+        "1.13.4~aarch64": {
+            "Version": "1.13.4+0.aarch64.apple.darwin14"
+        },
+        "1.13.4~x64": {
+            "Version": "1.13.4+0.x64.apple.darwin14"
+        },
+        "1.13.5": {
+            "Version": "1.13.5+0.aarch64.apple.darwin14"
+        },
+        "1.13.5~aarch64": {
+            "Version": "1.13.5+0.aarch64.apple.darwin14"
+        },
+        "1.13.5~x64": {
+            "Version": "1.13.5+0.x64.apple.darwin14"
+        },
         "1.13~aarch64": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.13.5+0.aarch64.apple.darwin14"
         },
         "1.13~x64": {
-            "Version": "1.13.1+0.x64.apple.darwin14"
+            "Version": "1.13.5+0.x64.apple.darwin14"
+        },
+        "1.14": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
+        },
+        "1.14+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14+opt~x64": {
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14.opt"
+        },
+        "1.14.0-alpha1": {
+            "Version": "1.14.0-alpha1+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-alpha1+opt": {
+            "Version": "1.14.0-alpha1+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-alpha1+opt~aarch64": {
+            "Version": "1.14.0-alpha1+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-alpha1+opt~x64": {
+            "Version": "1.14.0-alpha1+0.x64.apple.darwin14.opt"
+        },
+        "1.14.0-alpha1~aarch64": {
+            "Version": "1.14.0-alpha1+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-alpha1~x64": {
+            "Version": "1.14.0-alpha1+0.x64.apple.darwin14"
+        },
+        "1.14.0-alpha2": {
+            "Version": "1.14.0-alpha2+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-alpha2+opt": {
+            "Version": "1.14.0-alpha2+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-alpha2+opt~aarch64": {
+            "Version": "1.14.0-alpha2+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-alpha2+opt~x64": {
+            "Version": "1.14.0-alpha2+0.x64.apple.darwin14.opt"
+        },
+        "1.14.0-alpha2~aarch64": {
+            "Version": "1.14.0-alpha2+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-alpha2~x64": {
+            "Version": "1.14.0-alpha2+0.x64.apple.darwin14"
+        },
+        "1.14.0-beta1": {
+            "Version": "1.14.0-beta1+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-beta1+opt": {
+            "Version": "1.14.0-beta1+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-beta1+opt~aarch64": {
+            "Version": "1.14.0-beta1+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-beta1+opt~x64": {
+            "Version": "1.14.0-beta1+0.x64.apple.darwin14.opt"
+        },
+        "1.14.0-beta1~aarch64": {
+            "Version": "1.14.0-beta1+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-beta1~x64": {
+            "Version": "1.14.0-beta1+0.x64.apple.darwin14"
+        },
+        "1.14.0-beta2": {
+            "Version": "1.14.0-beta2+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-beta2+opt": {
+            "Version": "1.14.0-beta2+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-beta2+opt~aarch64": {
+            "Version": "1.14.0-beta2+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-beta2+opt~x64": {
+            "Version": "1.14.0-beta2+0.x64.apple.darwin14.opt"
+        },
+        "1.14.0-beta2~aarch64": {
+            "Version": "1.14.0-beta2+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-beta2~x64": {
+            "Version": "1.14.0-beta2+0.x64.apple.darwin14"
+        },
+        "1.14.0-rc1": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-rc1+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-rc1+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "1.14.0-rc1+opt~x64": {
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14.opt"
+        },
+        "1.14.0-rc1~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
+        },
+        "1.14.0-rc1~x64": {
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14"
+        },
+        "1.14~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
+        },
+        "1.14~x64": {
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14"
         },
         "1.1~x64": {
             "Version": "1.1.1+0.x64.apple.darwin14"
@@ -1863,56 +2121,83 @@
             "Version": "1.9.4+0.x64.apple.darwin14"
         },
         "1~aarch64": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.13.5+0.aarch64.apple.darwin14"
         },
         "1~x64": {
-            "Version": "1.13.1+0.x64.apple.darwin14"
+            "Version": "1.13.5+0.x64.apple.darwin14"
         },
         "alpha": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
+        },
+        "alpha+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "alpha+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "alpha+opt~x64": {
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14.opt"
         },
         "alpha~aarch64": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
         },
         "alpha~x64": {
-            "Version": "1.13.1+0.x64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14"
         },
         "beta": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
+        },
+        "beta+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "beta+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "beta+opt~x64": {
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14.opt"
         },
         "beta~aarch64": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
         },
         "beta~x64": {
-            "Version": "1.13.1+0.x64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14"
         },
         "lts": {
-            "Version": "1.10.12+0.aarch64.apple.darwin14"
+            "Version": "1.10.14+0.aarch64.apple.darwin14"
         },
         "lts~aarch64": {
-            "Version": "1.10.12+0.aarch64.apple.darwin14"
+            "Version": "1.10.14+0.aarch64.apple.darwin14"
         },
         "lts~x64": {
-            "Version": "1.10.12+0.x64.apple.darwin14"
+            "Version": "1.10.14+0.x64.apple.darwin14"
         },
         "rc": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
+        },
+        "rc+opt": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "rc+opt~aarch64": {
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14.opt"
+        },
+        "rc+opt~x64": {
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14.opt"
         },
         "rc~aarch64": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.aarch64.apple.darwin14"
         },
         "rc~x64": {
-            "Version": "1.13.1+0.x64.apple.darwin14"
+            "Version": "1.14.0-rc1+0.x64.apple.darwin14"
         },
         "release": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.13.5+0.aarch64.apple.darwin14"
         },
         "release~aarch64": {
-            "Version": "1.13.1+0.aarch64.apple.darwin14"
+            "Version": "1.13.5+0.aarch64.apple.darwin14"
         },
         "release~x64": {
-            "Version": "1.13.1+0.x64.apple.darwin14"
+            "Version": "1.13.5+0.x64.apple.darwin14"
         }
     },
-    "Version": "1.0.94"
+    "Version": "1.0.107"
 }

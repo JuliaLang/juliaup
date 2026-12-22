@@ -1,3 +1,4 @@
+use crate::channel_name::cmp_channel_names;
 use crate::operations::{available_nightly_channels, nightlies_db_for_listing};
 use crate::{global_paths::GlobalPaths, versions_file::load_versions_db};
 use anyhow::{Context, Result};
@@ -6,7 +7,6 @@ use cli_table::{
     print_stdout, ColorChoice, Table, WithTitle,
 };
 use itertools::Itertools;
-use numeric_sort::cmp;
 
 #[derive(Table)]
 struct ChannelRow {
@@ -35,7 +35,7 @@ pub fn run_command_list(paths: &GlobalPaths) -> Result<()> {
                 version: i.1.version.clone(),
             }
         })
-        .sorted_by(|a, b| cmp(&a.name, &b.name))
+        .sorted_by(|a, b| cmp_channel_names(&a.name, &b.name))
         .chain(non_db_rows)
         .collect();
 
