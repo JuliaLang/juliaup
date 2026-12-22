@@ -235,3 +235,32 @@ fn command_update_all_outdated_channels() {
         new_version_111
     );
 }
+
+#[test]
+fn command_update_downloads_version_whose_folder_is_missing() {
+    let env = TestEnv::new();
+
+    env.juliaup().args(["add", "1.6"]).assert().success();
+    env.juliaup().args(["add", "1.6.4"]).assert().success();
+
+    // Leave 1.6.7 recorded without its folder, and move `1.6` back to 1.6.4
+    // so that `update` has to move it to 1.6.7 again.
+    let version_dir = env.installed_version_dir("1.6.7");
+    fs::remove_dir_all(&version_dir).unwrap();
+
+    let config_path = env.config_path();
+    let mut config: Value =
+        serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+    config["InstalledChannels"]["1.6"]["Version"] =
+        Value::String(env.installed_version_key("1.6.4"));
+    fs::write(&config_path, serde_json::to_string_pretty(&config).unwrap()).unwrap();
+
+    env.juliaup().args(["update", "1.6"]).assert().success();
+
+    assert!(version_dir.exists());
+    env.julia()
+        .args(["+1.6", "-e", "print(VERSION)"])
+        .assert()
+        .success()
+        .stdout("1.6.7");
+}

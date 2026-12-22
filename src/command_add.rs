@@ -7,7 +7,8 @@ use crate::jsonstructs_versionsdb::JuliaupVersionDB;
 #[cfg(not(windows))]
 use crate::operations::create_symlink;
 use crate::operations::{
-    commit_version_install, download_version_to_temp, install_non_db_version, update_version_db,
+    commit_version_install, download_version_to_temp, install_non_db_version, is_version_installed,
+    update_version_db,
 };
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
 use crate::versions_file::load_versions_db;
@@ -154,10 +155,7 @@ fn add_db_channel(channel: &str, version_db: &JuliaupVersionDB, paths: &GlobalPa
             return Ok(());
         }
 
-        config_file
-            .data
-            .installed_versions
-            .contains_key(required_version)
+        is_version_installed(&config_file.data, required_version, paths)
     };
 
     // Download and extract the version without holding the configuration lock,
@@ -180,12 +178,7 @@ fn add_db_channel(channel: &str, version_db: &JuliaupVersionDB, paths: &GlobalPa
 
     // A version seen as installed above may have been removed concurrently
     // (e.g. by `juliaup gc`); download it after all, again without the lock.
-    if downloaded.is_none()
-        && !config_file
-            .data
-            .installed_versions
-            .contains_key(required_version)
-    {
+    if downloaded.is_none() && !is_version_installed(&config_file.data, required_version, paths) {
         drop(config_file);
         downloaded = Some(download_version_to_temp(
             required_version,
