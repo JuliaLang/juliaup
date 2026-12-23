@@ -30,7 +30,10 @@ pub enum Juliaup {
     },
     /// Link an existing Julia binary or channel to a custom channel name
     Link {
-        /// Name of the new channel to create
+        /// Replace an existing channel of that name without asking
+        #[clap(short, long)]
+        force: bool,
+        /// Name of the channel to create or replace
         channel: String,
         /// Path to Julia binary, or +{channel} to create an alias
         target: String,
