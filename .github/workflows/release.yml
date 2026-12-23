@@ -234,7 +234,7 @@ jobs:
           stable-gnu) echo "name=${ver}-x86_64-pc-windows-gnu" >> "$GITHUB_OUTPUT" ;;
           *) echo "name=${ver}" >> "$GITHUB_OUTPUT" ;;
         esac
-    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+    - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       if: ${{ ! contains(matrix.target, 'freebsd') }}
       with:
         # Version 2 of this action denies warnings by default. A new compiler or
@@ -249,7 +249,7 @@ jobs:
         cache-key: ${{matrix.label}}
     - name: Release build
       if: ${{ ! contains(matrix.target, 'freebsd') }}
-      uses: clechasseur/rs-cargo@95d06e9c9dfee0281fe6450f675ed7a40e551f3f # v5.1.2
+      uses: clechasseur/rs-cargo@2e364822370c3b580bb5c1f5d461cfb5b2100255 # v5.1.3
       with:
         command: build
         tool: ${{ matrix.os == 'ubuntu' && 'cross' || 'cargo' }}
@@ -264,7 +264,7 @@ jobs:
       # Linux GUIs come from the build-juliaupgui-linux job so they run on old
       # glibc; FreeBSD's is built inside the VM below.
       if: ${{ ! contains(matrix.target, 'freebsd') && matrix.os != 'ubuntu' }}
-      uses: clechasseur/rs-cargo@95d06e9c9dfee0281fe6450f675ed7a40e551f3f # v5.1.2
+      uses: clechasseur/rs-cargo@2e364822370c3b580bb5c1f5d461cfb5b2100255 # v5.1.3
       with:
         command: build
         tool: ${{ matrix.os == 'ubuntu' && 'cross' || 'cargo' }}
@@ -436,7 +436,7 @@ jobs:
           stable-gnu) echo "name=${ver}-x86_64-pc-windows-gnu" >> "$GITHUB_OUTPUT" ;;
           *) echo "name=${ver}" >> "$GITHUB_OUTPUT" ;;
         esac
-    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+    - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       if: ${{ ! contains(matrix.target, 'freebsd') }}
       with:
         build-warnings: warn
@@ -449,7 +449,7 @@ jobs:
         cache-key: ${{matrix.label}}
     - name: Test
       if: ${{ ! contains(matrix.target, 'freebsd') }}
-      uses: clechasseur/rs-cargo@95d06e9c9dfee0281fe6450f675ed7a40e551f3f # v5.1.2
+      uses: clechasseur/rs-cargo@2e364822370c3b580bb5c1f5d461cfb5b2100255 # v5.1.3
       with:
         command: test
         tool: ${{ matrix.os == 'ubuntu' && 'cross' || 'cargo' }}
@@ -660,7 +660,7 @@ jobs:
         cp target/installer/riscv64gc-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-riscv64gc-unknown-linux-gnu
         mv target/installer/riscv64gc-unknown-linux-musl/juliainstaller public/bin/juliainstaller-${{ env.VERSION }}-riscv64gc-unknown-linux-musl
     - name: Configure AWS credentials
-      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
       with:
         role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
         aws-region: us-east-1
@@ -856,7 +856,7 @@ jobs:
     #     7z x PowerShell-7.2.17-win-x64.zip -o"%extractPath%"
     #     pwsh --version
     - uses: actions/checkout@v7
-    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+    - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       with:
         build-warnings: warn
     - name: Install cargo-msix
@@ -958,7 +958,7 @@ jobs:
         md public/winappinstaller
         Move-Item target/msix/winappinstallermsix/* public/winappinstaller
     - name: Configure AWS credentials
-      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
       with:
         role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
         aws-region: us-east-1
@@ -1063,7 +1063,7 @@ jobs:
         md public/winmsi
         Move-Item target/msi/Julia*.msi public/winmsi
     - name: Configure AWS credentials
-      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
       with:
         role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
         aws-region: us-east-1
@@ -1361,7 +1361,7 @@ jobs:
         env:
           VERSION: ${{ env.VERSION }}
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
@@ -1402,7 +1402,7 @@ jobs:
         env:
           VERSION: ${{ env.VERSION }}
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
@@ -1453,7 +1453,7 @@ jobs:
         env:
           VERSION: ${{ env.VERSION }}
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
@@ -1487,7 +1487,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           build-warnings: warn
       - name: Publish to creates.io
