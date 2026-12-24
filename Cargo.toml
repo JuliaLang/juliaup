@@ -70,6 +70,7 @@ numeric-sort = "0.1"
 regex = "1"
 toml = "1.1"
 retry = "2"
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-future = "0.101"

@@ -41,6 +41,7 @@ pub fn run_command_list(paths: &GlobalPaths) -> Result<()> {
 
     print_stdout(
         rows_in_table
+            .iter()
             .with_title()
             .color_choice(ColorChoice::Never)
             .border(Border::builder().build())

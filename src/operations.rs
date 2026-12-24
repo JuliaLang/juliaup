@@ -1776,12 +1776,32 @@ pub fn install_non_db_version(
     Ok((channel_data, used_dmg))
 }
 
+/// The executables of all running processes that can be inspected, with
+/// symlinks resolved.
+fn running_executables() -> Vec<PathBuf> {
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
+    );
+    system
+        .processes()
+        .values()
+        .filter_map(|process| process.exe())
+        .map(|exe| dunce::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf()))
+        .collect()
+}
+
 pub fn garbage_collect_versions(
     prune_linked: bool,
     config_data: &mut JuliaupConfig,
     paths: &GlobalPaths,
 ) -> Result<()> {
     let mut versions_to_uninstall: Vec<String> = Vec::new();
+    let mut running: Option<Vec<PathBuf>> = None;
     for (installed_version, detail) in &config_data.installed_versions {
         if config_data.installed_channels.iter().all(|j| match &j.1 {
             JuliaupConfigChannel::SystemChannel { version } => version != installed_version,
@@ -1791,6 +1811,25 @@ pub fn garbage_collect_versions(
 
             match path_to_delete.canonicalize() {
                 Ok(canonical_path) => {
+                    // Deleting a Julia version that is still running breaks
+                    // that process, so keep it for a later `juliaup gc`
+                    // (https://github.com/JuliaLang/juliaup/issues/400).
+                    let in_use = running
+                        .get_or_insert_with(running_executables)
+                        .iter()
+                        .any(|exe| exe.starts_with(dunce::simplified(&canonical_path)));
+                    if in_use {
+                        print_juliaup_style(
+                            "Tidyup",
+                            &format!(
+                                "Julia {} is still running, run `juliaup gc` later to remove it.",
+                                installed_version
+                            ),
+                            JuliaupMessageType::Warning,
+                        );
+                        continue;
+                    }
+
                     let display = canonical_path.display();
 
                     match std::fs::remove_dir_all(&canonical_path) {
