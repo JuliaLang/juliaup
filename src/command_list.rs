@@ -16,27 +16,28 @@ struct ChannelRow {
     version: String,
 }
 
-pub fn run_command_list(paths: &GlobalPaths) -> Result<()> {
-    let versiondb_data =
-        load_versions_db(paths).with_context(|| "`list` command failed to load versions db.")?;
+/// The channels that `juliaup list` shows, as (name, version) pairs: the
+/// channels from the versions db, sorted, followed by the nightly channels.
+pub fn available_channels(paths: &GlobalPaths) -> Result<Vec<(String, String)>> {
+    let versiondb_data = load_versions_db(paths).with_context(|| "Failed to load versions db.")?;
 
     let nightlies = nightlies_db_for_listing(paths);
-    let non_db_rows: Vec<ChannelRow> = available_nightly_channels(nightlies.as_ref())?
-        .into_iter()
-        .map(|(name, version)| ChannelRow { name, version })
-        .collect();
+    let non_db_rows = available_nightly_channels(nightlies.as_ref())?;
 
-    let rows_in_table: Vec<_> = versiondb_data
+    Ok(versiondb_data
         .available_channels
         .iter()
-        .map(|i| -> ChannelRow {
-            ChannelRow {
-                name: i.0.to_string(),
-                version: i.1.version.clone(),
-            }
-        })
-        .sorted_by(|a, b| cmp_channel_names(&a.name, &b.name))
+        .map(|i| (i.0.to_string(), i.1.version.clone()))
+        .sorted_by(|a, b| cmp_channel_names(&a.0, &b.0))
         .chain(non_db_rows)
+        .collect())
+}
+
+pub fn run_command_list(paths: &GlobalPaths) -> Result<()> {
+    let rows_in_table: Vec<_> = available_channels(paths)
+        .with_context(|| "`list` command failed to list the available channels.")?
+        .into_iter()
+        .map(|(name, version)| ChannelRow { name, version })
         .collect();
 
     print_stdout(

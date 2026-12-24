@@ -1,3 +1,4 @@
+use crate::command_list::available_channels;
 use crate::config_file::load_config_db;
 use crate::config_file::JuliaupConfigChannel;
 use crate::global_paths::GlobalPaths;
@@ -29,7 +30,43 @@ pub struct JuliaupApiGetinfoReturn {
     pub other_versions: Vec<JuliaupChannelInfo>,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+pub struct JuliaupAvailableChannelInfo {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Version")]
+    pub version: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct JuliaupApiGetchannellistReturn {
+    #[serde(rename = "Channels")]
+    pub channels: Vec<JuliaupAvailableChannelInfo>,
+}
+
+/// Prints the channels that `juliaup list` shows as JSON.
+fn run_getchannellist1(paths: &GlobalPaths) -> Result<()> {
+    let channels = available_channels(paths)
+        .with_context(|| {
+            "Failed to list the available channels while running the getchannellist1 API command."
+        })?
+        .into_iter()
+        .map(|(name, version)| JuliaupAvailableChannelInfo { name, version })
+        .collect();
+
+    println!(
+        "{}",
+        serde_json::to_string(&JuliaupApiGetchannellistReturn { channels })?
+    );
+
+    Ok(())
+}
+
 pub fn run_command_api(command: &str, paths: &GlobalPaths) -> Result<()> {
+    if command == "getchannellist1" {
+        return run_getchannellist1(paths);
+    }
+
     if command != "getconfig1" {
         bail!("Wrong API command.");
     }
