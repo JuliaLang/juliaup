@@ -180,3 +180,49 @@ fn api_getconfig1_alias_to_system_channel() {
     );
     assert!(file_path.contains("julia"));
 }
+
+/// https://github.com/JuliaLang/juliaup/issues/1208: `getchannellist1` returns
+/// the channels that `juliaup list` shows, in the same order.
+#[test]
+fn api_getchannellist1_matches_list() {
+    let env = TestEnv::new();
+    // Both commands try to download the nightly catalog. An unreachable server
+    // makes them list the same fallback nightly channels.
+    let no_server = "http://127.0.0.1:1";
+
+    let output = env
+        .juliaup()
+        .env("JULIAUP_SERVER", no_server)
+        .arg("api")
+        .arg("getchannellist1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    let channels: Vec<(&str, &str)> = json["Channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["Name"].as_str().unwrap(), c["Version"].as_str().unwrap()))
+        .collect();
+    assert!(channels.iter().any(|(name, _)| *name == "release"));
+
+    let list_output = env
+        .juliaup()
+        .env("JULIAUP_SERVER", no_server)
+        .arg("list")
+        .assert()
+        .success();
+    let list_stdout = String::from_utf8_lossy(&list_output.get_output().stdout);
+    let listed: Vec<(&str, &str)> = list_stdout
+        .lines()
+        .skip(2)
+        .filter_map(|row| {
+            let mut columns = row.split_whitespace();
+            Some((columns.next()?, columns.next()?))
+        })
+        .collect();
+    assert_eq!(channels, listed);
+}
