@@ -2605,6 +2605,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shellexpand",
+ "sysinfo",
  "tar",
  "tempfile",
  "thiserror 2.0.21",

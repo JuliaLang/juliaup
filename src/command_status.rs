@@ -184,7 +184,8 @@ pub fn run_command_status(paths: &GlobalPaths) -> Result<()> {
 }
 
 fn styled_table(rows: Vec<ChannelRow>) -> TableStruct {
-    rows.with_title()
+    rows.iter()
+        .with_title()
         .color_choice(ColorChoice::Never)
         .border(Border::builder().build())
         .separator(
