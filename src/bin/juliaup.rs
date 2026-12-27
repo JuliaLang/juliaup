@@ -9,6 +9,7 @@ use juliaup::command_config_manifestversiondetect::run_command_config_manifestve
 use juliaup::command_config_symlinks::run_command_config_symlinks;
 use juliaup::command_config_versionsdbupdate::run_command_config_versionsdbupdate;
 use juliaup::command_default::run_command_default;
+use juliaup::command_docs::run_command_docs;
 use juliaup::command_gc::run_command_gc;
 use juliaup::command_info::run_command_info;
 use juliaup::command_initial_setup_from_launcher::run_command_initial_setup_from_launcher;
@@ -98,6 +99,7 @@ fn main() -> Result<()> {
         Juliaup::Default { channel } => run_command_default(&channel, &paths),
         Juliaup::Add { channels } => run_command_add_channels(&channels, &paths),
         Juliaup::Remove { channels } => run_command_remove(&channels, &paths),
+        Juliaup::Docs { channel } => run_command_docs(&paths, channel),
         Juliaup::Status {} => run_command_status(&paths),
         Juliaup::Update { channel } => run_command_update(&channel, &paths),
         Juliaup::Gc { prune_linked } => run_command_gc(prune_linked, &paths),
