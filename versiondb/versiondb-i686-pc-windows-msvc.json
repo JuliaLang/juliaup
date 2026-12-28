@@ -423,6 +423,9 @@
         "1.13.5+0.x86.w64.mingw32": {
             "UrlPath": "bin/winnt/x86/1.13/julia-1.13.5-win32.tar.gz"
         },
+        "1.13.6+0.x86.w64.mingw32": {
+            "UrlPath": "bin/winnt/x86/1.13/julia-1.13.6-win32.tar.gz"
+        },
         "1.14.0-alpha1+0.x86.w64.mingw32": {
             "UrlPath": "bin/winnt/x86/1.14/julia-1.14.0-alpha1-win32.tar.gz"
         },
@@ -453,7 +456,7 @@
             "Version": "0.7.0+0.x86.w64.mingw32"
         },
         "1": {
-            "Version": "1.13.5+0.x86.w64.mingw32"
+            "Version": "1.13.6+0.x86.w64.mingw32"
         },
         "1.0": {
             "Version": "1.0.5+0.x86.w64.mingw32"
@@ -861,7 +864,7 @@
             "Version": "1.12.7+0.x86.w64.mingw32"
         },
         "1.13": {
-            "Version": "1.13.5+0.x86.w64.mingw32"
+            "Version": "1.13.6+0.x86.w64.mingw32"
         },
         "1.13.0": {
             "Version": "1.13.0+0.x86.w64.mingw32"
@@ -947,8 +950,14 @@
         "1.13.5~x86": {
             "Version": "1.13.5+0.x86.w64.mingw32"
         },
+        "1.13.6": {
+            "Version": "1.13.6+0.x86.w64.mingw32"
+        },
+        "1.13.6~x86": {
+            "Version": "1.13.6+0.x86.w64.mingw32"
+        },
         "1.13~x86": {
-            "Version": "1.13.5+0.x86.w64.mingw32"
+            "Version": "1.13.6+0.x86.w64.mingw32"
         },
         "1.14.0-alpha1": {
             "Version": "1.14.0-alpha1+0.x86.w64.mingw32"
@@ -1398,7 +1407,7 @@
             "Version": "1.9.4+0.x86.w64.mingw32"
         },
         "1~x86": {
-            "Version": "1.13.5+0.x86.w64.mingw32"
+            "Version": "1.13.6+0.x86.w64.mingw32"
         },
         "lts": {
             "Version": "1.10.14+0.x86.w64.mingw32"
@@ -1407,11 +1416,11 @@
             "Version": "1.10.14+0.x86.w64.mingw32"
         },
         "release": {
-            "Version": "1.13.5+0.x86.w64.mingw32"
+            "Version": "1.13.6+0.x86.w64.mingw32"
         },
         "release~x86": {
-            "Version": "1.13.5+0.x86.w64.mingw32"
+            "Version": "1.13.6+0.x86.w64.mingw32"
         }
     },
-    "Version": "1.0.107"
+    "Version": "1.0.109"
 }
