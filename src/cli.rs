@@ -210,4 +210,11 @@ pub enum ConfigSubCmd {
         /// New value
         value: Option<bool>,
     },
+    /// The build variant to prefer for Julia versions selected from manifests, e.g. `opt`.
+    /// The standard build is used when unset, or when a version has no such variant.
+    #[clap(name = "manifestvariant")]
+    ManifestVariant {
+        /// New value: a build variant such as `opt` or `assert+opt`, or `default` to unset
+        value: Option<String>,
+    },
 }

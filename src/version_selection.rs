@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use toml::Value;
 
+use crate::channel_name::ChannelName;
 use crate::jsonstructs_versionsdb::JuliaupVersionDB;
 use crate::nightlies_db::NightliesDb;
 use crate::utils::{print_juliaup_style, JuliaupMessageType};
@@ -674,6 +675,27 @@ pub fn resolve_auto_channel(
         "Julia version `{}` requested by Project.toml/Manifest.toml is not available in the versions database.",
         required
     ))
+}
+
+/// Picks the build of `channel`, a standard channel selected from a manifest, given
+/// the preferred build `variant` (e.g. `opt`). Any installed build of the version is
+/// used before one that has to be installed, and the standard build is used if the
+/// variant does not exist.
+pub fn select_manifest_variant(
+    channel: String,
+    variant: &str,
+    is_installed: impl Fn(&str) -> bool,
+    is_available: impl Fn(&ChannelName) -> bool,
+) -> String {
+    let Ok(name) = ChannelName::parse(&format!("{channel}+{variant}")) else {
+        return channel;
+    };
+    let variant_channel = name.to_string();
+    if is_installed(&variant_channel) || (!is_installed(&channel) && is_available(&name)) {
+        variant_channel
+    } else {
+        channel
+    }
 }
 
 /// `nightlies` is only called once a manifest asks for a version, so that the

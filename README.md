@@ -240,6 +240,16 @@ If a project is specified (via `--project`, `JULIA_PROJECT`, or `JULIA_LOAD_PATH
 4. **Future minor/major versions**: If the version is higher than any known release (e.g., `1.13.0` when only `1.12.x` exists), it uses `X.Y-nightly` if available, or `nightly` otherwise.
 5. **Default fallback**: If no project or manifest is found, it falls back to the default channel.
 
+The manifest only determines the Julia version. By default, the standard build of that version is used, whichever build variant the default channel has.
+To prefer a [build variant](#using-juliaup) for versions selected from manifests, set it with:
+
+```sh
+juliaup config manifestvariant opt
+```
+
+If the variant is not installed, an installed standard build of the same version is used instead. If neither is installed, Juliaup asks for the variant, or for the standard build if the version has no such variant.
+Use `juliaup config manifestvariant default` to go back to standard builds.
+
 ## Path used by Juliaup
 
 Juliaup will by default use the Julia depot at `~/.julia` to store Julia versions and configuration files. This can be changed by setting
