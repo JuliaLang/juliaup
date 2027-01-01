@@ -3,6 +3,7 @@ use egui_extras::{Column, TableBuilder};
 use itertools::Itertools;
 use juliaup::channel_name::cmp_channel_names;
 use juliaup::command_config_autoinstall::run_command_config_autoinstall;
+use juliaup::command_config_manifestvariant::run_command_config_manifestvariant;
 use juliaup::command_config_manifestversiondetect::run_command_config_manifestversiondetect;
 use juliaup::command_config_versionsdbupdate::run_command_config_versionsdbupdate;
 use juliaup::command_override::run_command_override_unset;
@@ -91,6 +92,7 @@ enum Op {
     SetVersionsDbInterval(i64),
     SetAutoInstall(Option<bool>),
     SetManifestDetect(bool),
+    SetManifestVariant(Option<String>),
     #[cfg(not(windows))]
     SetChannelSymlinks(bool),
     SetOverride {
@@ -1752,6 +1754,22 @@ fn tab_available(app: &mut App, ui: &mut egui::Ui) {
 
 // ── config tab ────────────────────────────────────────────────────────────────
 
+/// The choices for the `manifestvariant` setting. A `current` value set on the
+/// command line is offered as well, even if it is not one of the usual variants.
+fn manifest_variant_choices(current: Option<&str>) -> Vec<Option<String>> {
+    let mut choices = vec![None];
+    choices.extend(["opt", "assert", "assert+opt", "nogpl"].map(|v| Some(v.to_string())));
+    let current = current.map(str::to_string);
+    if !choices.contains(&current) {
+        choices.push(current);
+    }
+    choices
+}
+
+fn manifest_variant_label(variant: Option<&str>) -> String {
+    variant.map_or_else(|| "Standard".to_string(), |v| format!("+{v}"))
+}
+
 fn tab_config(app: &mut App, ui: &mut egui::Ui) {
     let settings = match app.state.as_ref().map(|s| s.settings.clone()) {
         Some(s) => s,
@@ -1833,6 +1851,31 @@ fn tab_config(app: &mut App, ui: &mut egui::Ui) {
                         .changed()
                     {
                         app.send(Op::SetManifestDetect(v));
+                    }
+                }
+                ui.end_row();
+
+                // ── Manifest build variant ───────────────────────────────
+                ui.label("Preferred build for project manifests:")
+                    .on_hover_text(
+                        "The build variant to prefer for Julia versions detected from a project manifest. \
+                         The standard build is used if a version has no such variant.",
+                    );
+                {
+                    let current = settings.manifest_variant.clone();
+                    let mut selected = current.clone();
+                    ui.add_enabled_ui(!app.busy && settings.manifest_version_detect, |ui| {
+                        egui::ComboBox::from_id_salt("manifest_variant_cb")
+                            .selected_text(manifest_variant_label(current.as_deref()))
+                            .show_ui(ui, |ui| {
+                                for variant in manifest_variant_choices(current.as_deref()) {
+                                    let label = manifest_variant_label(variant.as_deref());
+                                    ui.selectable_value(&mut selected, variant, label);
+                                }
+                            });
+                    });
+                    if selected != current {
+                        app.send(Op::SetManifestVariant(selected));
                     }
                 }
                 ui.end_row();
@@ -2860,6 +2903,7 @@ fn op_label(op: &Op) -> String {
         Op::SetVersionsDbInterval(_) => "Saving interval setting…".into(),
         Op::SetAutoInstall(_) => "Saving auto-install setting…".into(),
         Op::SetManifestDetect(_) => "Saving manifest detect setting…".into(),
+        Op::SetManifestVariant(_) => "Saving manifest build setting…".into(),
         #[cfg(not(windows))]
         Op::SetChannelSymlinks(_) => "Saving symlinks setting…".into(),
         Op::SetOverride { path, channel } => format!("Setting override '{path}' -> '{channel}'…"),
@@ -2956,6 +3000,13 @@ fn exec(op: &Op, paths: &GlobalPaths, tx: &mpsc::Sender<Msg>) -> Msg {
         Op::SetManifestDetect(v) => {
             match run_command_config_manifestversiondetect(Some(*v), true, paths) {
                 Ok(_) => Msg::Ok("Manifest version detect updated".to_string()),
+                Err(e) => Msg::Err(format!("{e}")),
+            }
+        }
+        Op::SetManifestVariant(v) => {
+            let value = v.clone().unwrap_or_else(|| "default".to_string());
+            match run_command_config_manifestvariant(Some(value), true, paths) {
+                Ok(_) => Msg::Ok("Preferred manifest build updated".to_string()),
                 Err(e) => Msg::Err(format!("{e}")),
             }
         }

@@ -825,3 +825,28 @@ impl TestVersionsDbBuilder {
         }
     }
 }
+
+#[test]
+fn test_select_manifest_variant() {
+    // (standard installed, variant installed, variant available, uses variant)
+    for (standard, variant, available, expected) in [
+        (true, true, false, true),
+        (true, false, true, false),
+        (false, false, true, true),
+        (false, false, false, false),
+    ] {
+        let selected = select_manifest_variant(
+            "1.14.0".to_string(),
+            "opt",
+            |channel| {
+                if channel == "1.14.0" {
+                    standard
+                } else {
+                    variant
+                }
+            },
+            |_| available,
+        );
+        assert_eq!(selected == "1.14.0+opt", expected);
+    }
+}

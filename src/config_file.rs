@@ -96,6 +96,14 @@ pub struct JuliaupConfigSettings {
         skip_serializing_if = "is_default"
     )]
     pub manifest_version_detect: bool,
+    /// The build variant preferred for versions selected from a manifest, as it
+    /// appears in channel names but without the leading `+`, e.g. `opt`.
+    #[serde(
+        rename = "ManifestVariant",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub manifest_variant: Option<String>,
 }
 
 impl Default for JuliaupConfigSettings {
@@ -105,6 +113,7 @@ impl Default for JuliaupConfigSettings {
             versionsdb_update_interval: default_versionsdb_update_interval(),
             auto_install_channels: None,
             manifest_version_detect: false,
+            manifest_variant: None,
         }
     }
 }

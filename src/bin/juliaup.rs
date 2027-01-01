@@ -4,6 +4,7 @@ use juliaup::cli::{ConfigSubCmd, Juliaup, OverrideSubCmd, SelfSubCmd};
 use juliaup::command_api::run_command_api;
 use juliaup::command_completions::generate_completion_for_command;
 use juliaup::command_config_autoinstall::run_command_config_autoinstall;
+use juliaup::command_config_manifestvariant::run_command_config_manifestvariant;
 use juliaup::command_config_manifestversiondetect::run_command_config_manifestversiondetect;
 #[cfg(not(windows))]
 use juliaup::command_config_symlinks::run_command_config_symlinks;
@@ -132,6 +133,9 @@ fn main() -> Result<()> {
             }
             ConfigSubCmd::ManifestVersionDetect { value } => {
                 run_command_config_manifestversiondetect(value, false, &paths)
+            }
+            ConfigSubCmd::ManifestVariant { value } => {
+                run_command_config_manifestvariant(value, false, &paths)
             }
         },
         Juliaup::Api { command } => run_command_api(&command, &paths),

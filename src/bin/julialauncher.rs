@@ -10,10 +10,10 @@ use juliaup::config_file::{
 };
 use juliaup::global_paths::get_paths;
 use juliaup::jsonstructs_versionsdb::JuliaupVersionDB;
-use juliaup::nightlies_db::load_nightlies_db;
-use juliaup::operations::is_valid_channel;
+use juliaup::nightlies_db::{load_nightlies_db, Platform};
+use juliaup::operations::{default_arch, is_valid_channel};
 use juliaup::utils::{print_juliaup_style, resolve_julia_binary_path, JuliaupMessageType};
-use juliaup::version_selection::get_auto_channel;
+use juliaup::version_selection::{get_auto_channel, select_manifest_variant};
 use juliaup::versions_file::load_versions_db;
 #[cfg(not(windows))]
 use nix::{
@@ -330,6 +330,66 @@ enum JuliaupChannelSource {
     Default,
 }
 
+/// Whether a channel selected from a manifest can be launched without installing
+/// anything: it is installed, or another channel provides the same build.
+fn is_auto_channel_installed(
+    versions_db: &JuliaupVersionDB,
+    config_data: &JuliaupConfig,
+    channel: &str,
+) -> bool {
+    config_data.installed_channels.contains_key(channel)
+        || versions_db
+            .available_channels
+            .get(channel)
+            .is_some_and(|ch| config_data.installed_versions.contains_key(&ch.version))
+}
+
+/// Applies the `manifestvariant` setting to a channel selected from a manifest.
+fn apply_manifest_variant(
+    versions_db: &JuliaupVersionDB,
+    config_data: &JuliaupConfig,
+    channel: String,
+    paths: &juliaup::global_paths::GlobalPaths,
+) -> String {
+    let Some(variant) = &config_data.settings.manifest_variant else {
+        return channel;
+    };
+    select_manifest_variant(
+        channel,
+        variant,
+        |channel| is_auto_channel_installed(versions_db, config_data, channel),
+        |name| {
+            if !name.is_nightly() {
+                return versions_db.has_channel(&name.to_string());
+            }
+            let platform = default_arch().and_then(|arch| Platform::current(&arch));
+            match (load_nightlies_db(paths), platform) {
+                (Some(nightlies), Ok(platform)) => nightlies.select(name, platform).is_ok(),
+                _ => false,
+            }
+        },
+    )
+}
+
+/// An installed build variant (e.g. `opt`) of the standard channel `channel`.
+fn installed_variant_of(
+    versions_db: &JuliaupVersionDB,
+    config_data: &JuliaupConfig,
+    channel: &str,
+) -> Option<String> {
+    let prefix = format!("{channel}+");
+    versions_db
+        .available_channels
+        .keys()
+        .chain(config_data.installed_channels.keys())
+        .filter_map(|name| Some((name, name.strip_prefix(&prefix)?)))
+        .filter(|(name, variant)| {
+            !variant.contains('~') && is_auto_channel_installed(versions_db, config_data, name)
+        })
+        .map(|(_, variant)| variant.to_string())
+        .min()
+}
+
 fn get_julia_path_from_channel(
     versions_db: &JuliaupVersionDB,
     config_data: &JuliaupConfig,
@@ -458,7 +518,9 @@ fn get_julia_path_from_channel(
             }
         },
         JuliaupChannelSource::Auto => {
-            if channel_valid && is_pr_channel(&resolved_channel) {
+            if let Some(variant) = installed_variant_of(versions_db, config_data, &resolved_channel) {
+                UserError { msg: format!("`{resolved_channel}` resolved from project manifest is not installed, but its `+{variant}` build is. Please run `juliaup config manifestvariant {variant}` to prefer `+{variant}` builds for project manifests, or `juliaup add {resolved_channel}` to install the standard build.") }
+            } else if channel_valid && is_pr_channel(&resolved_channel) {
                 UserError { msg: format!("`{resolved_channel}` resolved from project manifest is not installed. Please run `juliaup add {resolved_channel}` to install pull request channel if available.") }
             } else if is_nightly_channel(&resolved_channel) {
                 UserError { msg: format!("`{resolved_channel}` resolved from project manifest is not installed. Please run `juliaup add {resolved_channel}` to install nightly channel.") }
@@ -654,27 +716,29 @@ fn run_app() -> Result<i32> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
 
-    let (julia_channel_to_use, juliaup_channel_source) =
-        if let Some(channel) = channel_from_cmd_line {
-            (channel, JuliaupChannelSource::CmdLine)
-        } else if let Ok(channel) = std::env::var("JULIAUP_CHANNEL") {
-            (channel, JuliaupChannelSource::EnvVar)
-        } else if let Ok(Some(channel)) = get_override_channel(&config_file) {
-            (channel, JuliaupChannelSource::Override)
-        } else if let Ok(Some(channel)) = get_auto_channel(
-            &utf8_args,
-            &versiondb_data,
-            || load_nightlies_db(&paths),
-            config_file.data.settings.manifest_version_detect,
-        ) {
-            (channel, JuliaupChannelSource::Auto)
-        } else if let Some(channel) = config_file.data.default.clone() {
-            (channel, JuliaupChannelSource::Default)
-        } else {
-            return Err(anyhow!(
-                "The Julia launcher failed to figure out which juliaup channel to use."
-            ));
-        };
+    let (julia_channel_to_use, juliaup_channel_source) = if let Some(channel) =
+        channel_from_cmd_line
+    {
+        (channel, JuliaupChannelSource::CmdLine)
+    } else if let Ok(channel) = std::env::var("JULIAUP_CHANNEL") {
+        (channel, JuliaupChannelSource::EnvVar)
+    } else if let Ok(Some(channel)) = get_override_channel(&config_file) {
+        (channel, JuliaupChannelSource::Override)
+    } else if let Ok(Some(channel)) = get_auto_channel(
+        &utf8_args,
+        &versiondb_data,
+        || load_nightlies_db(&paths),
+        config_file.data.settings.manifest_version_detect,
+    ) {
+        let channel = apply_manifest_variant(&versiondb_data, &config_file.data, channel, &paths);
+        (channel, JuliaupChannelSource::Auto)
+    } else if let Some(channel) = config_file.data.default.clone() {
+        (channel, JuliaupChannelSource::Default)
+    } else {
+        return Err(anyhow!(
+            "The Julia launcher failed to figure out which juliaup channel to use."
+        ));
+    };
 
     let (julia_path, julia_args) = get_julia_path_from_channel(
         &versiondb_data,
